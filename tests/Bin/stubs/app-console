@@ -3,7 +3,10 @@
 # Records its arguments and what it was given (the thumbprint of the certificate, never the
 # certificate), never reaches Entra.
 #
-# STUB_LOCAL_CHECK: ok (default), error, or a number of refusals before it accepts.
+# STUB_LOCAL_CHECK: ok (default), error, a number of refusals before it accepts, ok-exit-1 ([OK]
+# printed, exit 1) or exit-0-no-ok (exit 0, no [OK]).
+# STUB_CONSOLE_IGNORES_CERTIFICATE=yes: the check runs with a certificate of its own, as a console
+# in a container the variables are not passed into.
 set -euo pipefail
 
 # The certificate given in the environment, or else the one of .env.local, as the application reads it.
@@ -32,6 +35,10 @@ if [ "${2:-}" = '--thumbprint' ]; then
     exit 0
 fi
 
+if [ -n "${STUB_CONSOLE_IGNORES_CERTIFICATE:-}" ]; then
+    thumbprint='0123456789ABCDEF0123456789ABCDEF01234567'
+fi
+
 attempts=0
 if [ -f "$STUB_STATE/local-checks" ]; then
     attempts="$(cat "$STUB_STATE/local-checks")"
@@ -42,6 +49,14 @@ answer="${STUB_LOCAL_CHECK:-ok}"
 case "$answer" in
     ok) accepted='yes' ;;
     error) accepted='' ;;
+    ok-exit-1)
+        printf ' Certificate thumbprint  %s\n\n [OK] The provider accepted the credential.\n' "$thumbprint"
+        exit 1
+        ;;
+    exit-0-no-ok)
+        printf ' Certificate thumbprint  %s\n\n' "$thumbprint"
+        exit 0
+        ;;
     *)
         accepted=''
         if [ "$attempts" -ge "$answer" ]; then

@@ -247,6 +247,13 @@ if [ "$MODE" = 'prune' ]; then
     if ! jq -e --arg t "$current" 'any(.[]; .thumbprint == $t)' <<<"$certificates" >/dev/null; then
         fail "The certificate in use ($current) is not on the App Registration. Nothing removed."
     fi
+    # The names tell this application's certificates from those of developers' machines: with a
+    # wrong --app (its case included), every local certificate would look like a production one.
+    current_name="$(jq -r --arg t "$current" 'first(.[] | select(.thumbprint == $t) | .name // "")' <<<"$certificates")"
+    case "$current_name" in
+        "$APP "*) ;;
+        *) fail "The certificate in use ($current) is named \"$current_name\", not \"$APP <date>\": is --app $APP the name the certificates were created with (case included)? Developers' machines are told apart by the prefix \"$LOCAL_PREFIX\". Nothing removed." ;;
+    esac
 
     # A developer's machine has a certificate of its own on the same App Registration: not ours to remove.
     kept="$(jq -r --arg p "$LOCAL_PREFIX" '.[] | select((.name // "") | startswith($p)) | "\(.thumbprint) \(.name) (expires \(.end))"' <<<"$certificates")"
@@ -255,7 +262,7 @@ if [ "$MODE" = 'prune' ]; then
         while read -r line; do printf '      %s\n' "$line" >&2; done <<<"$kept"
     fi
     stale="$(jq -r --arg t "$current" --arg p "$LOCAL_PREFIX" \
-        '.[] | select(.thumbprint != $t and ((.name // "") | startswith($p) | not)) | "\(.keyId) \(.thumbprint) \(.end)"' <<<"$certificates")"
+        '.[] | select(.thumbprint != $t and ((.name // "") | startswith($p) | not)) | "\(.keyId) \(.thumbprint) \(.end) \(.name // "")"' <<<"$certificates")"
     if [ -z "$stale" ]; then
         info "Nothing to prune: $current is the only production certificate."
         exit 0
@@ -263,16 +270,16 @@ if [ "$MODE" = 'prune' ]; then
 
     info "Certificate $ENVIRONMENT runs with: $current"
     info 'Certificates that will be removed from the App Registration:'
-    while read -r _ thumbprint end; do
-        printf '      %s (expires %s)\n' "$thumbprint" "$end" >&2
+    while read -r _ thumbprint end name; do
+        printf '      %s "%s" (expires %s)\n' "$thumbprint" "$name" "$end" >&2
     done <<<"$stale"
     read -r -p 'Check that a login works with the current certificate first. Remove them? [y/N] ' answer || answer=''
     if [ "$answer" != 'y' ] && [ "$answer" != 'Y' ]; then
         fail 'Nothing removed.'
     fi
 
-    while read -r key_id thumbprint end; do
-        info "Removing $thumbprint (expires $end)"
+    while read -r key_id thumbprint end name; do
+        info "Removing $thumbprint \"$name\" (expires $end)"
         az ad app credential delete --id "$APP_ID" --key-id "$key_id" --cert --only-show-errors
     done <<<"$stale"
     info "Done. Certificate in use: $current"
@@ -317,15 +324,26 @@ check_new_certificate() {
     OIDC_CLIENT_CERTIFICATE="$certificate" OIDC_PROVIDER_URI="$PROVIDER_URI" OIDC_CLIENT_ID="$APP_ID" \
         "${console[@]}" enabel:oidc:check-credential 2>&1
 }
+# Colours, if the console prints any, would come between a label and its value.
+strip_colours() { sed "s/$(printf '\033')\[[0-9;]*m//g"; }
 
 info "Waiting for Entra to accept the new certificate (${console[*]} enabel:oidc:check-credential, up to ${CHECK_TIMEOUT}s)"
 accepted=''
 answer=''
 deadline=$((SECONDS + CHECK_TIMEOUT))
 while :; do
-    if answer="$(check_new_certificate)" && grep -qF '[OK]' <<<"$answer"; then
-        accepted='yes'
-        break
+    # Accepted: the console exits 0, answers [OK], and names the new certificate in its answer. A
+    # console that does not see the variables (a container they are not passed into) checks some
+    # other credential: its [OK] says nothing about this certificate, and waiting will not change it.
+    if answer="$(check_new_certificate | strip_colours)" && grep -qF '[OK]' <<<"$answer"; then
+        if grep -qE "Certificate thumbprint[[:space:]]+$thumbprint([[:space:]]|\$)" <<<"$answer"; then
+            accepted='yes'
+            break
+        fi
+        printf '%s\n' "$answer" | sed 's/^/      /' >&2
+        fail "${console[*]} answered [OK] without using the new certificate $thumbprint (answer above): it did not receive OIDC_CLIENT_CERTIFICATE, OIDC_PROVIDER_URI and OIDC_CLIENT_ID.
+In a container, pass them in (docker compose exec -e OIDC_CLIENT_CERTIFICATE -e OIDC_PROVIDER_URI -e OIDC_CLIENT_ID …).
+Nothing else was touched. The certificate $thumbprint stays on the App Registration: remove it in the Entra portal, or with --prune if it is a production one."
     fi
     if [ "$SECONDS" -ge "$deadline" ]; then
         break

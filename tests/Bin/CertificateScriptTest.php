@@ -160,6 +160,37 @@ final class CertificateScriptTest extends TestCase
         self::assertStringContainsString('Nothing else was touched', $result['stderr']);
     }
 
+    public function testAnOkFromAConsoleThatDoesNotUseTheNewCertificateStoresNothing(): void
+    {
+        // A console in a container the variables are not passed into checks the credential it already has.
+        $result = $this->runScript(['--app', 'demo'], ['STUB_CONSOLE_IGNORES_CERTIFICATE' => 'yes', 'ENABEL_OIDC_CHECK_TIMEOUT' => '30']);
+
+        self::assertNotSame(0, $result['exit']);
+        self::assertSame([], $this->calls('upsun variable:update'));
+        self::assertSame([], $this->calls('upsun variable:create'));
+        self::assertCount(1, $this->calls('app-console enabel:oidc:check-credential |'), 'Waiting would not change it: no retry.');
+        self::assertStringContainsString('without using the new certificate', $result['stderr']);
+        self::assertStringContainsString('docker compose exec -e OIDC_CLIENT_CERTIFICATE', $result['stderr']);
+    }
+
+    public function testAnOkWithAFailingExitCodeStoresNothing(): void
+    {
+        $result = $this->runScript(['--app', 'demo'], ['STUB_LOCAL_CHECK' => 'ok-exit-1']);
+
+        self::assertNotSame(0, $result['exit']);
+        self::assertSame([], $this->calls('upsun variable:update'));
+        self::assertSame([], $this->calls('upsun variable:create'));
+    }
+
+    public function testASuccessfulExitWithoutAnOkStoresNothing(): void
+    {
+        $result = $this->runScript(['--app', 'demo'], ['STUB_LOCAL_CHECK' => 'exit-0-no-ok']);
+
+        self::assertNotSame(0, $result['exit']);
+        self::assertSame([], $this->calls('upsun variable:update'));
+        self::assertSame([], $this->calls('upsun variable:create'));
+    }
+
     public function testTheLocalCheckIsRetriedWhileEntraPropagatesTheKey(): void
     {
         $result = $this->runScript(['--app', 'demo'], ['STUB_LOCAL_CHECK' => '2', 'ENABEL_OIDC_CHECK_TIMEOUT' => '30']);
@@ -253,6 +284,26 @@ final class CertificateScriptTest extends TestCase
         self::assertStringContainsString('--key-id key-former ', $deleted[0]);
         self::assertStringContainsString('--key-id key-other ', $deleted[1], 'Only the machines of this application are spared.');
         self::assertStringContainsString('LAPTOP demo local laptop', $result['stderr']);
+        self::assertStringContainsString('FORMER "demo 2026-01-01"', $result['stderr'], 'Each removal shows its name.');
+    }
+
+    public function testPruneRefusesWhenTheCertificateInUseIsNotNamedAfterTheApplication(): void
+    {
+        $current = SelfSignedCertificate::create();
+        file_put_contents($this->root.'/state/upsun-certificate', $current->bundle());
+        $certificates = json_encode([
+            ['keyId' => 'key-current', 'thumbprint' => $current->sha1Thumbprint(), 'end' => '2027-12-18', 'name' => 'eagle 2026-12-18'],
+            ['keyId' => 'key-laptop', 'thumbprint' => 'LAPTOP', 'end' => '2027-06-01', 'name' => 'eagle local laptop 2026-06-01'],
+        ], \JSON_THROW_ON_ERROR);
+
+        // A wrong case in --app would make every developer's certificate look like a production one.
+        $result = $this->runScript(['--app', 'EAgle', '--prune'], ['STUB_CERTIFICATES' => $certificates], "y\n");
+
+        self::assertNotSame(0, $result['exit']);
+        self::assertSame([], $this->calls('az ad app credential delete'));
+        self::assertStringContainsString('"EAgle <date>"', $result['stderr']);
+        self::assertStringContainsString('"EAgle local "', $result['stderr']);
+        self::assertStringContainsString('Nothing removed', $result['stderr']);
     }
 
     public function testPruneAndBeforeMergeCannotBeCombined(): void
