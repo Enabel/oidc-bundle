@@ -92,6 +92,7 @@ final class ProfilePictureTest extends WebTestCase
         self::assertCount(1, FakeOidcProvider::photoRequests());
         self::assertSame('old', StaffUserProvider::$pictures['jdoe@enabel.be']);
         self::assertSame(0, FlushCountingManagerRegistry::$flushes);
+        $this->assertTokensAreGone($client);
         $client->request('GET', '/private');
         self::assertResponseIsSuccessful();
     }
