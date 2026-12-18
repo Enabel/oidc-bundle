@@ -15,31 +15,37 @@ use Enabel\OidcBundle\EnabelOidcBundle;
 use Enabel\OidcBundle\Security\OidcClientAuthentication;
 use Enabel\OidcBundle\Security\OidcEntryPoint;
 use Enabel\OidcBundle\Security\OidcLoginFailureHandler;
+use Enabel\OidcBundle\Test\FakeOidcProvider;
+use Enabel\OidcBundle\Tests\Fixtures\StaffUserProvider;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
 use Symfony\Bundle\MonologBundle\MonologBundle;
 use Symfony\Bundle\SecurityBundle\SecurityBundle;
 use Symfony\Bundle\TwigBundle\TwigBundle;
-use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
-use Symfony\Component\DependencyInjection\Compiler\PassConfig;
-use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\HttpKernel\Kernel;
+use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
 
 /**
- * A minimal application using the bundle as an app would. Task 6 adds the
- * oidc_login firewall pointing at the bundle services.
+ * A minimal application using the bundle as an app would: a firewall with the
+ * oidc_login authenticator pointing at the bundle services, in-memory staff
+ * accounts, a login page and a private page. In the test environment the
+ * identity provider is FakeOidcProvider.
  */
 final class TestKernel extends Kernel
 {
     use MicroKernelTrait;
 
     /**
-     * @param array<string, mixed> $extraConfig configuration of the enabel_oidc extension
+     * @param array<string, mixed> $extraConfig configuration of the enabel_oidc extension; its "firewall" also names the firewall of the application
      */
-    public function __construct(private readonly array $extraConfig = [])
-    {
-        parent::__construct('test', true);
+    public function __construct(
+        private readonly array $extraConfig = [],
+        string $environment = 'test',
+        bool $debug = true,
+        private readonly ?string $cacheDir = null,
+    ) {
+        parent::__construct($environment, $debug);
     }
 
     public function registerBundles(): iterable
@@ -58,7 +64,7 @@ final class TestKernel extends Kernel
 
     public function getCacheDir(): string
     {
-        return sys_get_temp_dir().'/enabel-oidc-bundle/'.md5(__FILE__.serialize($this->extraConfig)).'/cache';
+        return $this->cacheDir ?? sys_get_temp_dir().'/enabel-oidc-bundle/'.md5(__FILE__.serialize($this->extraConfig).$this->environment.(int) $this->debug).'/cache';
     }
 
     public function getLogDir(): string
@@ -66,40 +72,72 @@ final class TestKernel extends Kernel
         return sys_get_temp_dir().'/enabel-oidc-bundle/'.md5(__FILE__).'/log';
     }
 
-    /**
-     * Nothing consumes the bundle services yet, so the container would drop
-     * them: tests read them through test.service_container.
-     */
-    protected function build(ContainerBuilder $container): void
-    {
-        $container->addCompilerPass(new class implements CompilerPassInterface {
-            public function process(ContainerBuilder $container): void
-            {
-                foreach ([OidcClientAuthentication::class, OidcLoginFailureHandler::class, OidcEntryPoint::class] as $id) {
-                    $container->getDefinition($id)->setPublic(true);
-                }
-            }
-        }, PassConfig::TYPE_BEFORE_REMOVING);
-    }
-
     protected function configureContainer(ContainerConfigurator $container): void
     {
+        $firewall = \is_string($this->extraConfig['firewall'] ?? null) ? $this->extraConfig['firewall'] : 'main';
+
         $container->extension('framework', [
             'test' => true,
             'secret' => 'test',
             'http_method_override' => false,
             'default_locale' => 'en',
             'translator' => ['fallbacks' => ['en']],
+            'session' => ['storage_factory_id' => 'session.storage.factory.mock_file'],
         ]);
 
         $container->extension('security', [
-            'providers' => ['memory' => ['memory' => null]],
-            'firewalls' => ['main' => ['lazy' => true]],
+            'providers' => ['staff' => ['id' => StaffUserProvider::class]],
+            'firewalls' => [
+                $firewall => [
+                    'lazy' => true,
+                    'provider' => 'staff',
+                    'entry_point' => OidcEntryPoint::class,
+                    'oidc_login' => [
+                        // An application that declares none of these variables still boots.
+                        'provider_uri' => '%env(string:default::OIDC_PROVIDER_URI)%',
+                        'client_id' => '%env(string:default::OIDC_CLIENT_ID)%',
+                        'client_authentication' => OidcClientAuthentication::class,
+                        'scope' => ['openid', 'profile', 'email'],
+                        'user_data_source' => 'id_token',
+                        'user_identifier_claim' => '%env(default:enabel_oidc.default_claim:OIDC_USER_IDENTIFIER_CLAIM)%',
+                        'start_path' => '/auth/oidc/start',
+                        'check_path' => '/auth/oidc/check',
+                        'failure_handler' => OidcLoginFailureHandler::class,
+                        'http_client' => 'enabel_oidc.http_client',
+                    ],
+                ],
+            ],
+            'access_control' => [
+                ['path' => '^/auth/oidc/', 'roles' => 'PUBLIC_ACCESS'],
+            ],
         ]);
 
-        $container->extension('monolog', ['handlers' => []]);
+        $container->parameters()->set('enabel_oidc.default_claim', 'email');
+
+        $container->extension('monolog', [
+            'handlers' => [
+                // Kept in memory so that the tests can read what was logged.
+                'oidc' => ['type' => 'test', 'channels' => ['oidc']],
+                'security' => ['type' => 'test', 'channels' => ['security']],
+            ],
+        ]);
         $container->extension('twig', ['default_path' => '%kernel.project_dir%/tests/Fixtures/templates']);
 
         $container->extension('enabel_oidc', $this->extraConfig);
+
+        $services = $container->services();
+        $services->set(StaffUserProvider::class)->autowire();
+
+        if ('test' === $this->environment) {
+            // The authenticator talks to an in-memory provider.
+            $services->set(FakeOidcProvider::class);
+            $services->alias('enabel_oidc.http_client', FakeOidcProvider::class);
+        }
+    }
+
+    protected function configureRoutes(RoutingConfigurator $routes): void
+    {
+        $routes->import('security.route_loader', 'service');
+        $routes->import(__DIR__.'/../Fixtures/Controller/', 'attribute');
     }
 }
