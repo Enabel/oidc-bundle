@@ -369,19 +369,33 @@ final class OidcLoginFlowTest extends WebTestCase
         yield 'no identity claim' => [[], null];
     }
 
-    public function testTheOidcRoutesAnswer404WhileSwitchedOff(): void
+    #[DataProvider('oidcPaths')]
+    public function testTheOidcRoutesAnswer404WhileSwitchedOff(string $path): void
     {
-        $client = static::createClient();
+        static::createClient()->request('GET', $path);
 
-        $client->request('GET', '/auth/oidc/start');
         self::assertResponseStatusCodeSame(404);
-        $client->request('GET', '/auth/oidc/check');
-        self::assertResponseStatusCodeSame(404);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function oidcPaths(): iterable
+    {
+        yield 'start' => ['/auth/oidc/start'];
+        yield 'check' => ['/auth/oidc/check'];
+        yield 'callback' => ['/auth/oidc/check?code=x&state=y'];
         // The path is matched decoded, as the router and the authenticator do.
-        $client->request('GET', '/auth/%6Fidc/start');
-        self::assertResponseStatusCodeSame(404);
+        yield 'start, percent-encoded letter' => ['/auth/%6Fidc/start'];
+        yield 'start, percent-encoded slash' => ['/auth/oidc%2Fstart'];
+        yield 'callback, percent-encoded letter' => ['/auth/%6Fidc/check?code=x&state=y'];
+        yield 'callback, percent-encoded slash' => ['/auth/oidc%2Fcheck?code=x&state=y'];
+    }
 
-        $client->request('GET', '/private');
+    public function testAProtectedPageStillSendsToTheLoginFormWhileSwitchedOff(): void
+    {
+        static::createClient()->request('GET', '/private');
+
         self::assertResponseRedirects('/login');
     }
 
