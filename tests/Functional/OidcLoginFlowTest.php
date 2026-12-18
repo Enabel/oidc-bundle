@@ -269,6 +269,10 @@ final class OidcLoginFlowTest extends WebTestCase
         self::assertStringContainsString('OIDC_CLIENT_CERTIFICATE', $records[0]->context['reason']);
         // Not a line of the variable itself.
         self::assertStringNotContainsString(substr($bundle, 100, 40), json_encode($records[0]->toArray(), \JSON_THROW_ON_ERROR));
+
+        // No session was opened.
+        $client->request('GET', '/private');
+        self::assertResponseRedirects('/auth/oidc/start');
     }
 
     public function testNoCredentialAtAllSendsTheUserBackAndNamesTheVariables(): void
@@ -317,6 +321,19 @@ final class OidcLoginFlowTest extends WebTestCase
 
         $client->request('GET', '/auth/oidc/check', $callback);
         self::assertResponseRedirects('/login');
+    }
+
+    public function testAFewSecondsOfClockSkewAreTolerated(): void
+    {
+        $query = $this->start($client = $this->clientWithOidcEnabled());
+        // The provider's clock runs a little ahead of ours.
+        FakeOidcProvider::willIssue(['sub' => 'abc', 'email' => 'new.user@enabel.be', 'nonce' => $query['nonce'], 'iat' => time() + 5]);
+
+        $client->request('GET', '/auth/oidc/check', ['code' => 'the-code', 'state' => $query['state']]);
+
+        self::assertResponseRedirects();
+        $client->request('GET', '/private');
+        self::assertResponseIsSuccessful();
     }
 
     /**

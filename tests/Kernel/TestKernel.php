@@ -100,6 +100,9 @@ final class TestKernel extends Kernel
                         'scope' => ['openid', 'profile', 'email'],
                         'user_data_source' => 'id_token',
                         'user_identifier_claim' => '%env(default:enabel_oidc.default_claim:OIDC_USER_IDENTIFIER_CLAIM)%',
+                        // The default is 0: a provider whose clock runs a fraction of a
+                        // second ahead of ours would have its ID tokens refused.
+                        'allowed_time_drift' => 30,
                         'start_path' => '/auth/oidc/start',
                         'check_path' => '/auth/oidc/check',
                         'failure_handler' => OidcLoginFailureHandler::class,
