@@ -60,7 +60,9 @@ final class EnabelOidcBundle extends AbstractBundle
             ->set('enabel_oidc.login_route', $config['login_route'])
             ->set('enabel_oidc.failure_display', $config['failure_display'])
             ->set('enabel_oidc.staff_domain', $config['staff_domain'])
-            ->set('enabel_oidc.start_route', '_oidc_login_start_'.$config['firewall']);
+            ->set('enabel_oidc.start_route', '_oidc_login_start_'.$config['firewall'])
+            // Fallback of the firewall's user_identifier_claim; the application may redefine it.
+            ->set('enabel_oidc.default_claim', 'preferred_username');
 
         $container->import('../config/services.php');
 

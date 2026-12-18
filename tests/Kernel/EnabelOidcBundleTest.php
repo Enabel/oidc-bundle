@@ -56,11 +56,33 @@ final class EnabelOidcBundleTest extends TestCase
     }
 
     /**
+     * An application that pastes the firewall block without declaring the
+     * parameter still compiles: the bundle brings the production value.
+     */
+    public function testTheDefaultClaimIsDefinedByTheBundle(): void
+    {
+        $container = $this->boot(self::BASE, defaultClaim: null);
+
+        self::assertSame('preferred_username', $container->getParameter('enabel_oidc.default_claim'));
+    }
+
+    /**
+     * Parameter precedence between an extension and the application's own
+     * configuration is not obvious: the application must win.
+     */
+    public function testTheApplicationCanOverrideTheDefaultClaim(): void
+    {
+        $container = $this->boot(self::BASE, defaultClaim: 'email');
+
+        self::assertSame('email', $container->getParameter('enabel_oidc.default_claim'));
+    }
+
+    /**
      * @param array<string, mixed> $config
      */
-    private function boot(array $config): TestContainer
+    private function boot(array $config, ?string $defaultClaim = 'email'): TestContainer
     {
-        $kernel = new TestKernel($config);
+        $kernel = new TestKernel($config, defaultClaim: $defaultClaim);
         $kernel->boot();
 
         $container = $kernel->getContainer()->get('test.service_container');

@@ -46,6 +46,7 @@ final class TestKernel extends Kernel
         bool $debug = true,
         private readonly ?string $cacheDir = null,
         private readonly bool $withDoctrine = true,
+        private readonly ?string $defaultClaim = 'email',
     ) {
         parent::__construct($environment, $debug);
     }
@@ -66,7 +67,7 @@ final class TestKernel extends Kernel
 
     public function getCacheDir(): string
     {
-        return $this->cacheDir ?? sys_get_temp_dir().'/enabel-oidc-bundle/'.md5(__FILE__.serialize($this->extraConfig).(int) $this->withDoctrine.$this->environment.(int) $this->debug).'/cache';
+        return $this->cacheDir ?? sys_get_temp_dir().'/enabel-oidc-bundle/'.md5(__FILE__.serialize($this->extraConfig).(int) $this->withDoctrine.$this->defaultClaim.$this->environment.(int) $this->debug).'/cache';
     }
 
     public function getLogDir(): string
@@ -117,7 +118,10 @@ final class TestKernel extends Kernel
             ],
         ]);
 
-        $container->parameters()->set('enabel_oidc.default_claim', 'email');
+        // The application's own value, which must win over the bundle's default.
+        if (null !== $this->defaultClaim) {
+            $container->parameters()->set('enabel_oidc.default_claim', $this->defaultClaim);
+        }
 
         $container->extension('monolog', [
             'handlers' => [
