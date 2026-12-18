@@ -11,9 +11,9 @@ declare(strict_types=1);
 
 namespace Enabel\OidcBundle\Tests\Kernel;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Bundle\FrameworkBundle\Test\TestContainer;
-use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Twig\Environment;
 

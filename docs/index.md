@@ -115,17 +115,19 @@ security:
 The block needs nothing else: the bundle defines the parameter `enabel_oidc.default_claim`
 (`preferred_username`), the claim used when `OIDC_USER_IDENTIFIER_CLAIM` is empty. Entra v2.0 ID
 tokens carry the sign-in address in `preferred_username`, not always in `email`. To use another
-default, redefine the parameter in the application (the application's value wins; the test kernel
-sets `email`):
+default, redefine the parameter in the application (the application's value wins). Replace the
+placeholder by the claim your tenant fills with the sign-in address; the bundle's test kernel sets
+`email`, which is a test value, not a recommendation:
 
 ```yaml
 parameters:
-    enabel_oidc.default_claim: email
+    enabel_oidc.default_claim: <claim_name>
 ```
 
 The four service ids are `Enabel\OidcBundle\Security\OidcClientAuthentication` (certificate or
 secret), `Enabel\OidcBundle\Security\OidcLoginFailureHandler`, `Enabel\OidcBundle\Security\OidcEntryPoint`
-and `enabel_oidc.http_client` (an alias of `http_client`). Keep `allowed_time_drift: 30` and the
+and `enabel_oidc.http_client` (an alias of `http_client`). These four ids are public API, covered
+by semver: the firewalls of the applications name them. Keep `allowed_time_drift: 30` and the
 `PUBLIC_ACCESS` rule: without the rule, the callback is itself behind the login.
 
 A firewall that is not called `main` (an admin firewall): set the `firewall` key to its name.
@@ -174,7 +176,8 @@ A refused sign-in is logged on the `oidc` channel, then redirected to `login_rou
 - `flash` (default): a translated message is added to the `danger` flash bag. The login page shows
   the flash messages. With no session, or a session without flash bag, the redirect and the log
   still happen.
-- `session`: the exception is stored under `SecurityRequestAttributes::AUTHENTICATION_ERROR`. The
+- `session`: a fresh exception, carrying only the message key and its data (never the reason or
+  the provider's answer), is stored under `SecurityRequestAttributes::AUTHENTICATION_ERROR`. The
   login page reads it with `AuthenticationUtils::getLastAuthenticationError()` and translates
   `$error->getMessageKey()` and `getMessageData()` in the `security` domain, as the stock Symfony
   login form does.
@@ -218,7 +221,8 @@ That guarantee stops there. With the default `response_mode=query`, the callback
 `error_description` in its query string, and two places outside the bundle record that URL: the
 `request` channel (Symfony's "Matched route" record, at info level, with the `request_uri`) and the
 web server's access log. An application that cares can lower or exclude the `request` channel in
-production (for example `level: warning` on its handler, or `channels: ['!request']`); the access
+production: exclude it from the production handler with `channels: ['!request']` (on the
+`fingers_crossed` handler if you use one); the access
 log is the host's to configure.
 
 ## Credential check
@@ -259,8 +263,6 @@ Set `OIDC_PROVIDER_URI=https://idp.test`, `OIDC_CLIENT_ID=app-test` and
 false; the bundle's own tests set it per test). Set `OIDC_USER_IDENTIFIER_CLAIM=email` in `.env.test`:
 `FakeOidcProvider::willIssue()` issues an `email` claim, not a `preferred_username` one.
 
-
-
 ```php
 FakeOidcProvider::willIssue(['email' => 'jane.doe@enabel.be', 'sub' => 'abc']);
 FakeOidcProvider::trustCertificate($certificate);   // from now on, only an assertion signed with it
@@ -292,7 +294,7 @@ there.
 | `--console "<command>"` | How to run the console on this machine, split on spaces (default `symfony console`). |
 | `--before-merge` | The environment has no `enabel:oidc:check-credential` yet (the one-cut migration): skip the check there and print what to run once deployed. |
 | `--dry-run` | Generate only, show what would be done. |
-| `--prune` | Remove from Entra the certificates of the environment that are no longer used. Those of developers' machines are left alone. |
+| `--prune` | Remove from Entra the certificates of the environment that are no longer used. Those of developers' machines are left alone. Run it only after the acceptance and the clean-up of the former sign-in: if that one still uses a certificate of the same App Registration, `--prune` offers to delete it, and that certificate is the revert path. |
 | `--local` | Give this machine a certificate of its own, written to `.env.local` (`--local --dry-run` shows what it would do). |
 | `-h`, `--help` | Show the help. |
 

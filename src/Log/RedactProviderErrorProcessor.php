@@ -21,7 +21,7 @@ use Symfony\Component\Security\Core\Exception\AuthenticationException;
  */
 final readonly class RedactProviderErrorProcessor
 {
-    private const PREFIX = 'OIDC provider returned an error';
+    private const string PREFIX = 'OIDC provider returned an error';
 
     public function __invoke(LogRecord $record): LogRecord
     {

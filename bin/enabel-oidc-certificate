@@ -19,6 +19,9 @@
 #   --dry-run              generate only, show what would be done
 #   --prune                remove from Entra the certificates of the environment no longer used
 #                          (those of developers' machines are left alone)
+#                          Only after the acceptance and the clean-up of the former sign-in: if it still
+#                          uses a certificate of the App Registration, --prune offers to delete it,
+#                          and that certificate is the revert path.
 #   --local                give this machine a certificate of its own, written to .env.local
 #                          (--local --dry-run shows what would be done)
 #   -h, --help             show this help
