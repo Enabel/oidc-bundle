@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0 - 2026-12-18
+
+First stable release: 1.0.0-rc.1 as adopted by Impala, with two additions.
+
+- Tests: the start and check paths answer 404 while `OIDC_ENABLED` is false, in their plain,
+  `%6F` and `%2F` forms.
+- Docs: the provider host goes in `nelmio_security.external_redirects.allow_list` (and the CSP
+  `form-action` when a CSP is enforced).
+
 ## 1.0.0-rc.1 - 2026-12-18
 
 First release candidate.
