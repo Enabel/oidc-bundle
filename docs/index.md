@@ -56,7 +56,7 @@ Environment variables:
 | `OIDC_CLIENT_ID` | Application (client) id of the App Registration. |
 | `OIDC_CLIENT_CERTIFICATE` | The certificate in PEM, then its private key in PEM (not encrypted). Preferred. |
 | `OIDC_CLIENT_SECRET` | Client secret, used when there is no certificate. |
-| `OIDC_USER_IDENTIFIER_CLAIM` | Claim identifying the user (default: `email`). |
+| `OIDC_USER_IDENTIFIER_CLAIM` | Claim identifying the user. Set `preferred_username` in production: it is the sign-in address in Entra v2.0 ID tokens, while `email` may be absent or differ. |
 
 An application that does not declare some of them at all (not even empty) still compiles, also in
 `prod`, and runs with OIDC off. Using a credential that is missing fails, with a message naming the
@@ -111,7 +111,9 @@ security:
         - { path: ^/auth/oidc/, roles: PUBLIC_ACCESS }
 
 parameters:
-    enabel_oidc.default_claim: email
+    # Used when OIDC_USER_IDENTIFIER_CLAIM is empty. Production sets the variable to
+    # preferred_username: Entra v2.0 ID tokens carry the sign-in address there, not always in email.
+    enabel_oidc.default_claim: preferred_username
 ```
 
 The four service ids are `Enabel\OidcBundle\Security\OidcClientAuthentication` (certificate or
@@ -230,7 +232,12 @@ when@test:
 ```
 
 Set `OIDC_PROVIDER_URI=https://idp.test`, `OIDC_CLIENT_ID=app-test` and
-`OIDC_CLIENT_SECRET=test-secret` for the test environment, then drive the flow:
+`OIDC_CLIENT_SECRET=test-secret` for the test environment, then drive the flow. Also set
+`OIDC_ENABLED=true` for the tests that go through the flow (the OIDC routes answer 404 while it is
+false; the bundle's own tests set it per test). Set `OIDC_USER_IDENTIFIER_CLAIM=email` in `.env.test`:
+`FakeOidcProvider::willIssue()` issues an `email` claim, not a `preferred_username` one.
+
+
 
 ```php
 FakeOidcProvider::willIssue(['email' => 'jane.doe@enabel.be', 'sub' => 'abc']);
