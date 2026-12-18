@@ -385,6 +385,30 @@ final class OidcLoginFlowTest extends WebTestCase
         self::assertResponseRedirects('/login');
     }
 
+    /**
+     * The `enabled` key is the kill switch: it wins over OIDC_ENABLED, the
+     * variable it defaults to.
+     */
+    public function testTheEnabledKeyOverridesTheVariableToSwitchOff(): void
+    {
+        $this->setEnv('OIDC_ENABLED', 'true');
+        $client = static::createClient(['oidc' => ['enabled' => false]]);
+
+        $client->request('GET', '/auth/oidc/start');
+        self::assertResponseStatusCodeSame(404);
+        $client->request('GET', '/private');
+        self::assertResponseRedirects('/login');
+    }
+
+    public function testTheEnabledKeyOverridesTheVariableToSwitchOn(): void
+    {
+        $this->setEnv('OIDC_ENABLED', 'false');
+        $client = static::createClient(['oidc' => ['enabled' => true]]);
+
+        $client->request('GET', '/private');
+        self::assertResponseRedirects('/auth/oidc/start');
+    }
+
     public function testAForeignAccountIsRefusedWithTheStaffMessage(): void
     {
         $query = $this->start($client = $this->clientWithOidcEnabled());
