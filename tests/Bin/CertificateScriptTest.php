@@ -12,6 +12,7 @@ declare(strict_types=1);
 namespace Enabel\OidcBundle\Tests\Bin;
 
 use Enabel\OidcBundle\Test\SelfSignedCertificate;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -306,6 +307,75 @@ final class CertificateScriptTest extends TestCase
         self::assertStringContainsString('Nothing removed', $result['stderr']);
     }
 
+    /**
+     * The only things between a mistake and a deletion on a production App Registration.
+     */
+    #[TestWith(["n\n"])]
+    #[TestWith(["\n"])]
+    #[TestWith(["yes please\n"])]
+    #[TestWith([''])]
+    public function testPruneRemovesNothingUnlessTheAnswerIsY(string $answer): void
+    {
+        $result = $this->runScript(['--app', 'demo', '--prune'], ['STUB_CERTIFICATES' => $this->certificatesWithAFormerOne()], $answer);
+
+        self::assertNotSame(0, $result['exit']);
+        self::assertSame([], $this->calls('az ad app credential delete'));
+        self::assertStringContainsString('Nothing removed', $result['stderr']);
+    }
+
+    public function testPruneRemovesNothingWhenTheEnvironmentDoesNotPassTheCheck(): void
+    {
+        $result = $this->runScript(['--app', 'demo', '--prune'], ['STUB_CERTIFICATES' => $this->certificatesWithAFormerOne(), 'STUB_REMOTE_CHECK' => 'error'], "y\n");
+
+        self::assertNotSame(0, $result['exit']);
+        self::assertSame([], $this->calls('az ad app credential delete'));
+        self::assertSame([], $this->calls('az ad app show'), 'The App Registration is not even listed.');
+        self::assertStringContainsString('does not accept the credential', $result['stderr']);
+        self::assertStringContainsString('Nothing removed', $result['stderr']);
+    }
+
+    public function testPruneStopsWhenTheCertificateInUseIsNotOnTheAppRegistration(): void
+    {
+        file_put_contents($this->root.'/state/upsun-certificate', SelfSignedCertificate::create()->bundle());
+        $certificates = json_encode([
+            ['keyId' => 'key-former', 'thumbprint' => 'FORMER', 'end' => '2027-01-01', 'name' => 'demo 2026-01-01'],
+        ], \JSON_THROW_ON_ERROR);
+
+        $result = $this->runScript(['--app', 'demo', '--prune'], ['STUB_CERTIFICATES' => $certificates], "y\n");
+
+        self::assertNotSame(0, $result['exit']);
+        self::assertSame([], $this->calls('az ad app credential delete'));
+        self::assertStringContainsString('is not on the App Registration', $result['stderr']);
+        self::assertStringContainsString('Nothing removed', $result['stderr']);
+    }
+
+    /**
+     * The private key is written to a temporary directory while the script
+     * runs: nothing of it stays there, whichever way the run ends.
+     *
+     * @param array<string, string> $environment
+     */
+    #[TestWith([[], 0])]
+    #[TestWith([['STUB_LOCAL_CHECK' => 'error'], 1])]
+    #[TestWith([['STUB_REMOTE_CHECK' => 'error'], 1])]
+    public function testNothingStaysInTheTemporaryDirectory(array $environment, int $exit): void
+    {
+        $result = $this->runScript(['--app', 'demo'], $environment);
+
+        self::assertSame(0 === $exit, 0 === $result['exit'], $result['stderr']);
+        self::assertSame([], array_values(array_diff((array) scandir($this->root.'/tmp'), ['.', '..'])));
+    }
+
+    public function testLocalLeavesNothingInTheTemporaryDirectoryEither(): void
+    {
+        file_put_contents($this->root.'/work/.env.local', "OIDC_ENABLED=true\n");
+
+        $result = $this->runScript(['--app', 'demo', '--local']);
+
+        self::assertSame(0, $result['exit'], $result['stderr']);
+        self::assertSame([], array_values(array_diff((array) scandir($this->root.'/tmp'), ['.', '..'])));
+    }
+
     public function testPruneAndBeforeMergeCannotBeCombined(): void
     {
         $result = $this->runScript(['--app', 'demo', '--prune', '--before-merge']);
@@ -396,6 +466,17 @@ final class CertificateScriptTest extends TestCase
         fclose($pipes[2]);
 
         return ['exit' => proc_close($process), 'stdout' => $stdout, 'stderr' => $stderr];
+    }
+
+    private function certificatesWithAFormerOne(): string
+    {
+        $current = SelfSignedCertificate::create();
+        file_put_contents($this->root.'/state/upsun-certificate', $current->bundle());
+
+        return json_encode([
+            ['keyId' => 'key-current', 'thumbprint' => $current->sha1Thumbprint(), 'end' => '2027-12-18', 'name' => 'demo 2026-12-18'],
+            ['keyId' => 'key-former', 'thumbprint' => 'FORMER', 'end' => '2027-01-01', 'name' => 'demo 2026-01-01'],
+        ], \JSON_THROW_ON_ERROR);
     }
 
     private function log(): string
