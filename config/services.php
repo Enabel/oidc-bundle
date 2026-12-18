@@ -82,7 +82,7 @@ return static function (ContainerConfigurator $container): void {
     $services->set(SyncProfilePictureListener::class)
         ->args([
             service('enabel_oidc.http_client'),
-            service('doctrine'),
+            service('doctrine')->nullOnInvalid(),
             env('OIDC_PROVIDER_URI')->default('enabel_oidc.empty_string'),
         ])
         ->tag('kernel.event_listener', ['event' => LoginSuccessEvent::class]);

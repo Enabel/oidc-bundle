@@ -45,6 +45,7 @@ final class TestKernel extends Kernel
         string $environment = 'test',
         bool $debug = true,
         private readonly ?string $cacheDir = null,
+        private readonly bool $withDoctrine = true,
     ) {
         parent::__construct($environment, $debug);
     }
@@ -65,7 +66,7 @@ final class TestKernel extends Kernel
 
     public function getCacheDir(): string
     {
-        return $this->cacheDir ?? sys_get_temp_dir().'/enabel-oidc-bundle/'.md5(__FILE__.serialize($this->extraConfig).$this->environment.(int) $this->debug).'/cache';
+        return $this->cacheDir ?? sys_get_temp_dir().'/enabel-oidc-bundle/'.md5(__FILE__.serialize($this->extraConfig).(int) $this->withDoctrine.$this->environment.(int) $this->debug).'/cache';
     }
 
     public function getLogDir(): string
@@ -132,7 +133,9 @@ final class TestKernel extends Kernel
         $services = $container->services();
         $services->set(StaffUserProvider::class)->autowire();
         // Doctrine is not booted: the photo listener flushes this registry's manager.
-        $services->set('doctrine', FlushCountingManagerRegistry::class);
+        if ($this->withDoctrine) {
+            $services->set('doctrine', FlushCountingManagerRegistry::class);
+        }
 
         if ('test' === $this->environment) {
             // The authenticator talks to an in-memory provider.

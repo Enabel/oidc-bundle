@@ -56,7 +56,7 @@ final class ProfilePictureTest extends WebTestCase
      */
     protected static function createKernel(array $options = []): KernelInterface
     {
-        return new TestKernel(['login_route' => 'app_login', 'staff_domain' => 'enabel.be']);
+        return new TestKernel(['login_route' => 'app_login', 'staff_domain' => 'enabel.be'], withDoctrine: false !== ($options['doctrine'] ?? true));
     }
 
     public function testASignInAgainstEntraStoresTheProfilePicture(): void
@@ -131,6 +131,24 @@ final class ProfilePictureTest extends WebTestCase
         self::assertSame('old', StaffUserProvider::$pictures['jdoe@enabel.be']);
     }
 
+    /**
+     * Doctrine is only suggested: without it the container compiles, the
+     * picture is set on the user (nothing flushes it) and the tokens go.
+     */
+    public function testWithoutDoctrineTheTokensAreStillRemovedAndThePictureStillSet(): void
+    {
+        $client = $this->clientAgainstEntra(['doctrine' => false]);
+        FakeOidcProvider::willServePhoto('jpeg-bytes');
+
+        $this->signIn($client, 'jdoe@enabel.be');
+
+        self::assertResponseRedirects();
+        self::assertFalse(self::getContainer()->has('doctrine'));
+        self::assertSame('jpeg-bytes', StaffUserProvider::$pictures['jdoe@enabel.be'] ?? null);
+        self::assertSame(0, FlushCountingManagerRegistry::$flushes);
+        $this->assertTokensAreGone($client);
+    }
+
     public function testAUserWithoutAPictureIsNeverAskedForOne(): void
     {
         $client = $this->clientAgainstEntra();
@@ -182,13 +200,16 @@ final class ProfilePictureTest extends WebTestCase
      * A provider that answers as Entra does: its issuer is under
      * login.microsoftonline.com.
      */
-    private function clientAgainstEntra(): KernelBrowser
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function clientAgainstEntra(array $options = []): KernelBrowser
     {
         $issuer = 'https://login.microsoftonline.com/tenant/v2.0';
         $this->setEnv('OIDC_PROVIDER_URI', $issuer);
         FakeOidcProvider::actAs($issuer);
 
-        return static::createClient();
+        return static::createClient($options);
     }
 
     private function signIn(KernelBrowser $client, string $email): void

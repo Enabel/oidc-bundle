@@ -25,6 +25,9 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  * sign-in never fails because of the photo: no photo, Graph down or slow, the
  * picture already known is kept.
  *
+ * Doctrine is optional: without it (no `doctrine` service) the photo is still
+ * set on the user, but nothing is flushed, saving it is up to the application.
+ *
  * Then, for every OIDC sign-in, the provider's tokens are dropped from the
  * security token: Symfony keeps them there, hence in the session, and the
  * application has no further use for them. The ID token stays; signing out at
@@ -39,7 +42,7 @@ final readonly class SyncProfilePictureListener
 
     public function __construct(
         private HttpClientInterface $httpClient,
-        private ManagerRegistry $doctrine,
+        private ?ManagerRegistry $doctrine,
         private string $providerUri,
     ) {
     }
@@ -92,6 +95,6 @@ final readonly class SyncProfilePictureListener
         }
 
         $user->setProfilePicture($bytes);
-        $this->doctrine->getManagerForClass($user::class)?->flush();
+        $this->doctrine?->getManagerForClass($user::class)?->flush();
     }
 }

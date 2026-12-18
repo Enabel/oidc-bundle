@@ -24,8 +24,9 @@ has a `config/routes/security.yaml`, the recipe leaves it alone: check it loads
 
 Without the recipe, create the three by hand as described below.
 
-`SyncProfilePictureListener` needs the `doctrine` service: require `doctrine/doctrine-bundle` (it
-is only suggested) in an application that keeps a profile picture.
+`SyncProfilePictureListener` flushes the profile picture through the `doctrine` service when there
+is one (`doctrine/doctrine-bundle` is only suggested). Without Doctrine the photo is still set on
+the user, but nothing is flushed: saving it is up to the application.
 
 ## Configuration
 
@@ -148,7 +149,8 @@ A firewall that is not called `main` (an admin firewall): set the `firewall` key
 - **The texts**, see [translation](#translation).
 - **The profile picture**: a user implementing `Enabel\OidcBundle\User\ProfilePictureAwareInterface`
   (`setProfilePicture(string $bytes)`) receives the photo read on Microsoft Graph at sign-in,
-  and the listener flushes through the `doctrine` service. A sign-in never fails because of the
+  and the listener flushes through the `doctrine` service when it exists (without it, nothing is
+  flushed). A sign-in never fails because of the
   photo. The provider's access and refresh tokens are removed from the security token (so from the
   session) for every OIDC sign-in.
 
