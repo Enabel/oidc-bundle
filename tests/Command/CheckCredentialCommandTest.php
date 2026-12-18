@@ -64,6 +64,10 @@ final class CheckCredentialCommandTest extends KernelTestCase
         self::assertStringContainsString($certificate->sha1Thumbprint(), $display);
         self::assertStringContainsString(new \DateTimeImmutable('+30 days', new \DateTimeZone('UTC'))->format('Y-m-d'), $display);
         self::assertStringContainsString('The provider accepted the credential.', $display);
+        // The shape bin/enabel-oidc-certificate relies on to accept a check: a relabelling here would
+        // block every rotation.
+        self::assertStringContainsString('[OK]', $display);
+        self::assertMatchesRegularExpression('/Certificate thumbprint[[:space:]]+'.$certificate->sha1Thumbprint().'([[:space:]]|$)/', $display);
 
         $request = FakeOidcProvider::lastTokenRequest();
         self::assertSame('client_credentials', $request['grant_type']);
