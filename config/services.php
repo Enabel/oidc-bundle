@@ -9,7 +9,23 @@
 
 declare(strict_types=1);
 
+use Enabel\OidcBundle\Security\OidcClientAuthentication;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 
+use function Symfony\Component\DependencyInjection\Loader\Configurator\env;
+use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
+
 return static function (ContainerConfigurator $container): void {
+    $container->parameters()->set('enabel_oidc.empty_string', '');
+
+    $services = $container->services();
+
+    // A variable the application does not declare at all reads as '': the
+    // sign-in is then off, and only using the credential fails.
+    $services->set(OidcClientAuthentication::class)
+        ->args([
+            env('OIDC_CLIENT_SECRET')->default('enabel_oidc.empty_string'),
+            env('OIDC_CLIENT_CERTIFICATE')->default('enabel_oidc.empty_string'),
+            service('clock'),
+        ]);
 };

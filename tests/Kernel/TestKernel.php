@@ -12,11 +12,15 @@ declare(strict_types=1);
 namespace Enabel\OidcBundle\Tests\Kernel;
 
 use Enabel\OidcBundle\EnabelOidcBundle;
+use Enabel\OidcBundle\Security\OidcClientAuthentication;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
 use Symfony\Bundle\MonologBundle\MonologBundle;
 use Symfony\Bundle\SecurityBundle\SecurityBundle;
 use Symfony\Bundle\TwigBundle\TwigBundle;
+use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
+use Symfony\Component\DependencyInjection\Compiler\PassConfig;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\HttpKernel\Kernel;
 
@@ -58,6 +62,22 @@ final class TestKernel extends Kernel
     public function getLogDir(): string
     {
         return sys_get_temp_dir().'/enabel-oidc-bundle/'.md5(__FILE__).'/log';
+    }
+
+    /**
+     * Nothing consumes the bundle services yet, so the container would drop
+     * them: tests read them through test.service_container.
+     */
+    protected function build(ContainerBuilder $container): void
+    {
+        $container->addCompilerPass(new class implements CompilerPassInterface {
+            public function process(ContainerBuilder $container): void
+            {
+                foreach ([OidcClientAuthentication::class] as $id) {
+                    $container->getDefinition($id)->setPublic(true);
+                }
+            }
+        }, PassConfig::TYPE_BEFORE_REMOVING);
     }
 
     protected function configureContainer(ContainerConfigurator $container): void
