@@ -9,6 +9,8 @@
 
 declare(strict_types=1);
 
+use Enabel\OidcBundle\EventListener\RefuseFailedOidcStartListener;
+use Enabel\OidcBundle\EventListener\RefuseOidcWhenDisabledListener;
 use Enabel\OidcBundle\Log\RedactProviderErrorProcessor;
 use Enabel\OidcBundle\Security\OidcClientAuthentication;
 use Enabel\OidcBundle\Security\OidcEntryPoint;
@@ -52,6 +54,16 @@ return static function (ContainerConfigurator $container): void {
             '%enabel_oidc.start_route%',
             '%enabel_oidc.login_route%',
         ]);
+
+    // Priority 16: after the router (32), before the firewall (8).
+    $services->set(RefuseOidcWhenDisabledListener::class)
+        ->args(['%enabel_oidc.enabled%'])
+        ->tag('kernel.event_listener', ['event' => 'kernel.request', 'priority' => 16]);
+
+    // Priority 8: before the firewall handles the failure (1).
+    $services->set(RefuseFailedOidcStartListener::class)
+        ->args([service(OidcLoginFailureHandler::class), '%enabel_oidc.start_route%'])
+        ->tag('kernel.event_listener', ['event' => 'kernel.exception', 'priority' => 8]);
 
     $services->set(StaffIdentifier::class)
         ->args(['%enabel_oidc.staff_domain%']);
