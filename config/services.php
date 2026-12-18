@@ -11,6 +11,8 @@ declare(strict_types=1);
 
 use Enabel\OidcBundle\Log\RedactProviderErrorProcessor;
 use Enabel\OidcBundle\Security\OidcClientAuthentication;
+use Enabel\OidcBundle\Security\OidcEntryPoint;
+use Enabel\OidcBundle\Security\OidcLoginFailureHandler;
 use Enabel\OidcBundle\Security\StaffIdentifier;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 
@@ -29,6 +31,26 @@ return static function (ContainerConfigurator $container): void {
             env('OIDC_CLIENT_SECRET')->default('enabel_oidc.empty_string'),
             env('OIDC_CLIENT_CERTIFICATE')->default('enabel_oidc.empty_string'),
             service('clock'),
+        ]);
+
+    // The logger argument is the oidc channel logger: the tag makes Monolog
+    // swap it for it.
+    $services->set(OidcLoginFailureHandler::class)
+        ->args([
+            service('router'),
+            service('logger'),
+            service('translator')->nullOnInvalid(),
+            '%enabel_oidc.login_route%',
+            '%enabel_oidc.failure_display%',
+        ])
+        ->tag('monolog.logger', ['channel' => 'oidc']);
+
+    $services->set(OidcEntryPoint::class)
+        ->args([
+            '%enabel_oidc.enabled%',
+            service('router'),
+            '%enabel_oidc.start_route%',
+            '%enabel_oidc.login_route%',
         ]);
 
     $services->set(StaffIdentifier::class)

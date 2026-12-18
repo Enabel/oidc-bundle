@@ -13,6 +13,8 @@ namespace Enabel\OidcBundle\Tests\Kernel;
 
 use Enabel\OidcBundle\EnabelOidcBundle;
 use Enabel\OidcBundle\Security\OidcClientAuthentication;
+use Enabel\OidcBundle\Security\OidcEntryPoint;
+use Enabel\OidcBundle\Security\OidcLoginFailureHandler;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
 use Symfony\Bundle\MonologBundle\MonologBundle;
@@ -73,7 +75,7 @@ final class TestKernel extends Kernel
         $container->addCompilerPass(new class implements CompilerPassInterface {
             public function process(ContainerBuilder $container): void
             {
-                foreach ([OidcClientAuthentication::class] as $id) {
+                foreach ([OidcClientAuthentication::class, OidcLoginFailureHandler::class, OidcEntryPoint::class] as $id) {
                     $container->getDefinition($id)->setPublic(true);
                 }
             }
