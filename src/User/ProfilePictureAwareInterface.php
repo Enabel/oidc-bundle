@@ -17,5 +17,11 @@ namespace Enabel\OidcBundle\User;
  */
 interface ProfilePictureAwareInterface
 {
-    public function setProfilePicture(string $bytes): void;
+    /**
+     * No return type on purpose: the applications' setters are fluent
+     * (`: static` or `: self`), which PHP refuses to match against `void`.
+     *
+     * @return mixed ignored by the bundle
+     */
+    public function setProfilePicture(string $bytes);
 }

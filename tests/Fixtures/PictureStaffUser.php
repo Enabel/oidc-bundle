@@ -14,12 +14,15 @@ namespace Enabel\OidcBundle\Tests\Fixtures;
 use Enabel\OidcBundle\User\ProfilePictureAwareInterface;
 
 /**
- * A staff account that keeps a picture, in StaffUserProvider's memory.
+ * A staff account that keeps a picture, in StaffUserProvider's memory. Its
+ * setter is fluent and nullable, as the applications' entities have it.
  */
 final class PictureStaffUser extends StaffUser implements ProfilePictureAwareInterface
 {
-    public function setProfilePicture(string $bytes): void
+    public function setProfilePicture(?string $bytes): static
     {
-        StaffUserProvider::$pictures[$this->getUserIdentifier()] = $bytes;
+        StaffUserProvider::$pictures[$this->getUserIdentifier()] = (string) $bytes;
+
+        return $this;
     }
 }
