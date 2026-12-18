@@ -23,6 +23,44 @@ use Symfony\Bundle\FrameworkBundle\Test\TestContainer;
  */
 final class OidcClientAuthenticationWiringTest extends TestCase
 {
+    private const VARIABLES = ['OIDC_CLIENT_SECRET', 'OIDC_CLIENT_CERTIFICATE'];
+
+    /** @var array<string, array{env: string|null, server: string|null, getenv: string|false}> */
+    private array $saved = [];
+
+    private ?TestKernel $kernel = null;
+
+    protected function setUp(): void
+    {
+        foreach (self::VARIABLES as $name) {
+            $this->saved[$name] = [
+                'env' => $_ENV[$name] ?? null,
+                'server' => $_SERVER[$name] ?? null,
+                'getenv' => getenv($name),
+            ];
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        $this->kernel?->shutdown();
+        $this->kernel = null;
+
+        foreach ($this->saved as $name => $value) {
+            null === $value['env'] ? $this->forget($_ENV, $name) : $_ENV[$name] = $value['env'];
+            null === $value['server'] ? $this->forget($_SERVER, $name) : $_SERVER[$name] = $value['server'];
+            false === $value['getenv'] ? putenv($name) : putenv($name.'='.$value['getenv']);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $bag
+     */
+    private function forget(array &$bag, string $name): void
+    {
+        unset($bag[$name]);
+    }
+
     public function testTheServiceBuildsWithoutAnyCredentialVariable(): void
     {
         foreach (['OIDC_CLIENT_SECRET', 'OIDC_CLIENT_CERTIFICATE'] as $name) {
@@ -30,9 +68,9 @@ final class OidcClientAuthenticationWiringTest extends TestCase
             putenv($name);
         }
 
-        $kernel = new TestKernel(['login_route' => 'app_login', 'staff_domain' => 'enabel.be']);
-        $kernel->boot();
-        $container = $kernel->getContainer()->get('test.service_container');
+        $this->kernel = new TestKernel(['login_route' => 'app_login', 'staff_domain' => 'enabel.be']);
+        $this->kernel->boot();
+        $container = $this->kernel->getContainer()->get('test.service_container');
         self::assertInstanceOf(TestContainer::class, $container);
 
         $authentication = $container->get(OidcClientAuthentication::class);
