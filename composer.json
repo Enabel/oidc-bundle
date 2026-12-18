@@ -1,0 +1,81 @@
+{
+    "name": "enabel/oidc-bundle",
+    "description": "Native OpenID Connect sign-in for Enabel staff on Symfony: client certificate, guards, failure handling, credential check, test doubles",
+    "license": "MIT",
+    "type": "symfony-bundle",
+    "keywords": [
+        "symfony",
+        "security",
+        "oidc",
+        "openid-connect"
+    ],
+    "authors": [
+        {
+            "name": "Damien LAGAE",
+            "email": "damien.lagae@enabel.be"
+        }
+    ],
+    "require": {
+        "php": ">=8.5",
+        "doctrine/persistence": "^4",
+        "monolog/monolog": "^3",
+        "symfony/clock": "^8.2",
+        "symfony/config": "^8.2",
+        "symfony/console": "^8.2",
+        "symfony/dependency-injection": "^8.2",
+        "symfony/event-dispatcher": "^8.2",
+        "symfony/http-client": "^8.2",
+        "symfony/http-kernel": "^8.2",
+        "symfony/routing": "^8.2",
+        "symfony/security-core": "^8.2",
+        "symfony/security-http": "^8.2",
+        "web-token/jwt-library": "^4.3"
+    },
+    "require-dev": {
+        "ergebnis/composer-normalize": "^2.48",
+        "phpunit/phpunit": "^13.0",
+        "symfony/browser-kit": "^8.2",
+        "symfony/framework-bundle": "^8.2",
+        "symfony/monolog-bundle": "^4.0",
+        "symfony/phpunit-bridge": "^8.0",
+        "symfony/security-bundle": "^8.2",
+        "symfony/translation": "^8.2",
+        "symfony/twig-bundle": "^8.2",
+        "symfony/yaml": "^8.2"
+    },
+    "minimum-stability": "stable",
+    "autoload": {
+        "psr-4": {
+            "Enabel\\OidcBundle\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Enabel\\OidcBundle\\Tests\\": "tests/"
+        }
+    },
+    "bin": [
+        "bin/enabel-oidc-certificate"
+    ],
+    "config": {
+        "allow-plugins": {
+            "ergebnis/composer-normalize": true
+        },
+        "sort-packages": true
+    },
+    "scripts": {
+        "test": "vendor/bin/phpunit",
+        "tools:run": [
+            "@tools:run:php-cs-fixer",
+            "@tools:run:phpstan"
+        ],
+        "tools:run:php-cs-fixer": "tools/php-cs-fixer/vendor/bin/php-cs-fixer fix",
+        "tools:run:phpstan": "tools/phpstan/vendor/bin/phpstan --memory-limit=1G",
+        "tools:upgrade": [
+            "@tools:upgrade:php-cs-fixer",
+            "@tools:upgrade:phpstan"
+        ],
+        "tools:upgrade:php-cs-fixer": "composer upgrade -W -d tools/php-cs-fixer",
+        "tools:upgrade:phpstan": "composer upgrade -W -d tools/phpstan"
+    }
+}
