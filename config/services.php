@@ -11,12 +11,14 @@ declare(strict_types=1);
 
 use Enabel\OidcBundle\EventListener\RefuseFailedOidcStartListener;
 use Enabel\OidcBundle\EventListener\RefuseOidcWhenDisabledListener;
+use Enabel\OidcBundle\EventListener\SyncProfilePictureListener;
 use Enabel\OidcBundle\Log\RedactProviderErrorProcessor;
 use Enabel\OidcBundle\Security\OidcClientAuthentication;
 use Enabel\OidcBundle\Security\OidcEntryPoint;
 use Enabel\OidcBundle\Security\OidcLoginFailureHandler;
 use Enabel\OidcBundle\Security\StaffIdentifier;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
+use Symfony\Component\Security\Http\Event\LoginSuccessEvent;
 
 use function Symfony\Component\DependencyInjection\Loader\Configurator\env;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
@@ -64,6 +66,15 @@ return static function (ContainerConfigurator $container): void {
     $services->set(RefuseFailedOidcStartListener::class)
         ->args([service(OidcLoginFailureHandler::class), '%enabel_oidc.start_route%'])
         ->tag('kernel.event_listener', ['event' => 'kernel.exception', 'priority' => 8]);
+
+    // The photo is read with the bundle's HTTP client; a missing variable reads as ''.
+    $services->set(SyncProfilePictureListener::class)
+        ->args([
+            service('enabel_oidc.http_client'),
+            service('doctrine'),
+            env('OIDC_PROVIDER_URI')->default('enabel_oidc.empty_string'),
+        ])
+        ->tag('kernel.event_listener', ['event' => LoginSuccessEvent::class]);
 
     $services->set(StaffIdentifier::class)
         ->args(['%enabel_oidc.staff_domain%']);

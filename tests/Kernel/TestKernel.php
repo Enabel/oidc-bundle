@@ -16,6 +16,7 @@ use Enabel\OidcBundle\Security\OidcClientAuthentication;
 use Enabel\OidcBundle\Security\OidcEntryPoint;
 use Enabel\OidcBundle\Security\OidcLoginFailureHandler;
 use Enabel\OidcBundle\Test\FakeOidcProvider;
+use Enabel\OidcBundle\Tests\Fixtures\FlushCountingManagerRegistry;
 use Enabel\OidcBundle\Tests\Fixtures\StaffUserProvider;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
@@ -130,6 +131,8 @@ final class TestKernel extends Kernel
 
         $services = $container->services();
         $services->set(StaffUserProvider::class)->autowire();
+        // Doctrine is not booted: the photo listener flushes this registry's manager.
+        $services->set('doctrine', FlushCountingManagerRegistry::class);
 
         if ('test' === $this->environment) {
             // The authenticator talks to an in-memory provider.
