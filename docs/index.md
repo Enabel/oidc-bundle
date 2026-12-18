@@ -124,6 +124,18 @@ parameters:
     enabel_oidc.default_claim: <claim_name>
 ```
 
+If the application configures `nelmio_security`, the provider's host belongs in
+`nelmio_security.external_redirects.allow_list`: `login.microsoftonline.com` in production, and
+AuthProxy's host on previews. Without it the redirect to the provider is blocked, and the bundle does
+not add it for the application. If a CSP is enforced, the same hosts go in its `form-action`.
+
+```yaml
+nelmio_security:
+    external_redirects:
+        allow_list:
+            - login.microsoftonline.com
+```
+
 The four service ids are `Enabel\OidcBundle\Security\OidcClientAuthentication` (certificate or
 secret), `Enabel\OidcBundle\Security\OidcLoginFailureHandler`, `Enabel\OidcBundle\Security\OidcEntryPoint`
 and `enabel_oidc.http_client` (an alias of `http_client`). These four ids are public API, covered
