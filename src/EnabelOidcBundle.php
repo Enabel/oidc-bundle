@@ -46,6 +46,10 @@ final class EnabelOidcBundle extends AbstractBundle
                 ->scalarNode('staff_domain')
                     ->info('E-mail domain of the staff; an empty string refuses every OIDC sign-in (no domain is staff).')
                     ->isRequired()
+                    ->validate()
+                        ->ifTrue(static fn (mixed $domain): bool => !\is_string($domain) || 1 === preg_match('/[@\s]/', $domain))
+                        ->thenInvalid('The "staff_domain" must be a domain such as "enabel.be": a string without "@" or whitespace (an empty string refuses every sign-in). Got %s.')
+                    ->end()
                 ->end()
             ->end();
     }

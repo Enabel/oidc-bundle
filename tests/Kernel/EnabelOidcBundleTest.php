@@ -13,6 +13,7 @@ namespace Enabel\OidcBundle\Tests\Kernel;
 
 use PHPUnit\Framework\TestCase;
 use Symfony\Bundle\FrameworkBundle\Test\TestContainer;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Twig\Environment;
 
@@ -36,6 +37,35 @@ final class EnabelOidcBundleTest extends TestCase
         $this->expectException(InvalidConfigurationException::class);
 
         $this->boot([...self::BASE, 'failure_display' => 'popup']);
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function provideMalformedStaffDomains(): iterable
+    {
+        yield 'with an at sign' => ['@enabel.be'];
+        yield 'a full address' => ['someone@enabel.be'];
+        yield 'with a space' => ['enabel .be'];
+        yield 'with a tab' => ["enabel.be\t"];
+        yield 'not a string' => [['enabel.be']];
+        yield 'an integer' => [42];
+    }
+
+    #[DataProvider('provideMalformedStaffDomains')]
+    public function testAMalformedStaffDomainIsRefusedAtCompileTime(mixed $domain): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessageMatches('/staff_domain/');
+
+        $this->boot([...self::BASE, 'staff_domain' => $domain]);
+    }
+
+    public function testAnEmptyStaffDomainStaysAccepted(): void
+    {
+        $container = $this->boot([...self::BASE, 'staff_domain' => '']);
+
+        self::assertSame('', $container->getParameter('enabel_oidc.staff_domain'));
     }
 
     public function testTheLoginRouteIsRequired(): void
