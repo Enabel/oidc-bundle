@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Stands in for the application's console in CertificateScriptTest (enabel:oidc:check-credential).
+# Records its arguments and what it was given (the thumbprint of the certificate, never the
+# certificate), never reaches Entra.
+#
+# STUB_LOCAL_CHECK: ok (default), error, or a number of refusals before it accepts.
+set -euo pipefail
+
+# The certificate given in the environment, or else the one of .env.local, as the application reads it.
+certificate="${OIDC_CLIENT_CERTIFICATE:-}"
+if [ -z "$certificate" ] && [ -f .env.local ]; then
+    certificate="$(sed -n 's/^OIDC_CLIENT_CERTIFICATE="\(.*\)"$/\1/p' .env.local)"
+fi
+thumbprint='none'
+if [ -n "$certificate" ]; then
+    thumbprint="$(printf '%b' "$certificate" | openssl x509 -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')"
+fi
+
+printf 'app-console %s | certificate=%s provider=%s client=%s\n' "$*" "$thumbprint" \
+    "${OIDC_PROVIDER_URI:-none}" "${OIDC_CLIENT_ID:-none}" >>"$STUB_LOG"
+
+if [ "${1:-}" != 'enabel:oidc:check-credential' ]; then
+    printf 'app-console stub: unexpected call: %s\n' "$*" >&2
+    exit 99
+fi
+
+if [ "${2:-}" = '--thumbprint' ]; then
+    if [ "$thumbprint" = 'none' ]; then
+        exit 1
+    fi
+    printf '%s\n' "$thumbprint"
+    exit 0
+fi
+
+attempts=0
+if [ -f "$STUB_STATE/local-checks" ]; then
+    attempts="$(cat "$STUB_STATE/local-checks")"
+fi
+printf '%s' "$((attempts + 1))" >"$STUB_STATE/local-checks"
+
+answer="${STUB_LOCAL_CHECK:-ok}"
+case "$answer" in
+    ok) accepted='yes' ;;
+    error) accepted='' ;;
+    *)
+        accepted=''
+        if [ "$attempts" -ge "$answer" ]; then
+            accepted='yes'
+        fi
+        ;;
+esac
+
+printf ' Certificate thumbprint  %s\n\n' "$thumbprint"
+if [ -z "$accepted" ]; then
+    printf ' [ERROR] The provider refused the credential: invalid_client (700027)\n'
+    exit 1
+fi
+printf ' [OK] The provider accepted the credential.\n'

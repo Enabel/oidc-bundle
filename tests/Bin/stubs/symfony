@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Stands in for the Symfony CLI in CertificateScriptTest: `symfony console` runs the console stub,
+# `symfony php -r` answers the variables the script reads from the local environment.
+set -euo pipefail
+
+case "${1:-}" in
+    console)
+        shift
+        printf 'symfony console %s\n' "$*" >>"$STUB_LOG"
+        exec "$(dirname "$0")/app-console" "$@"
+        ;;
+    php)
+        name="${*: -1}"
+        printf 'symfony php -r <code> %s\n' "$name" >>"$STUB_LOG"
+        case "$name" in
+            OIDC_CLIENT_ID) printf '%s' "$STUB_CLIENT_ID" ;;
+            OIDC_PROVIDER_URI) printf 'https://login.microsoftonline.com/%s/v2.0' "$STUB_TENANT" ;;
+        esac
+        ;;
+    *)
+        printf 'symfony stub: unexpected call: %s\n' "$*" >&2
+        exit 99
+        ;;
+esac

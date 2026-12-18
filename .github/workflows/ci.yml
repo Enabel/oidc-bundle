@@ -11,3 +11,9 @@ permissions:
 jobs:
   ci:
     uses: enabel/.github/.github/workflows/symfony-bundle.yml@v1
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: shellcheck bin/enabel-oidc-certificate

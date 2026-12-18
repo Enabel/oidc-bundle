@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Stands in for the Azure CLI in CertificateScriptTest: records its arguments, never reaches Azure.
+set -euo pipefail
+
+printf 'az %s\n' "$*" >>"$STUB_LOG"
+
+case "$*" in
+    'account show'*) printf '%s\n' "$STUB_TENANT" ;;
+    'ad app credential reset'*) ;;
+    'ad app show'*) printf '%s\n' "${STUB_CERTIFICATES:-[]}" ;;
+    'ad app credential delete'*) ;;
+    *)
+        printf 'az stub: unexpected call: %s\n' "$*" >&2
+        exit 99
+        ;;
+esac
