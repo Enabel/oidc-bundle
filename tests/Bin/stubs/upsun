@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Stands in for the Upsun CLI in CertificateScriptTest: records its arguments (the stored value
+# replaced by a placeholder, and kept aside in the state directory), never reaches Upsun.
+set -euo pipefail
+
+logged=()
+value=''
+for argument in "$@"; do
+    case "$argument" in
+        --value=*)
+            value="${argument#--value=}"
+            logged+=('--value=<value>')
+            ;;
+        *) logged+=("$argument") ;;
+    esac
+done
+printf 'upsun %s\n' "${logged[*]}" >>"$STUB_LOG"
+
+stored="$STUB_STATE/upsun-certificate"
+
+case "${1:-}" in
+    variable:get)
+        case "${2:-}" in
+            env:OIDC_CLIENT_ID) printf '%s\n' "$STUB_CLIENT_ID" ;;
+            env:OIDC_PROVIDER_URI) printf 'https://login.microsoftonline.com/%s/v2.0\n' "$STUB_TENANT" ;;
+            env:OIDC_CLIENT_CERTIFICATE)
+                if [ ! -f "$stored" ]; then
+                    exit 1
+                fi
+                ;;
+            *) exit 1 ;;
+        esac
+        ;;
+    variable:update | variable:create)
+        printf '%s' "$value" >"$stored"
+        ;;
+    ssh)
+        command="${*: -1}"
+        case "$command" in
+            *--thumbprint*)
+                if [ ! -f "$stored" ]; then
+                    exit 1
+                fi
+                printf '%b' "$(cat "$stored")" | openssl x509 -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':'
+                ;;
+            *)
+                if [ "${STUB_REMOTE_CHECK:-ok}" != 'ok' ]; then
+                    printf ' [ERROR] The provider refused the credential: invalid_client (700027)\n'
+                    exit 1
+                fi
+                printf ' [OK] The provider accepted the credential.\n'
+                ;;
+        esac
+        ;;
+    *)
+        printf 'upsun stub: unexpected call: %s\n' "$*" >&2
+        exit 99
+        ;;
+esac

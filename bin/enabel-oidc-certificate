@@ -1,0 +1,443 @@
+#!/usr/bin/env bash
+#
+# Rotates the certificate an application uses to authenticate against Entra ID (OIDC sign-in).
+# Run it from the application's root directory.
+#
+#   vendor/bin/enabel-oidc-certificate --app <name> [options]
+#       generate, add to the App Registration, check it from this machine, store it on the Upsun
+#       environment (which redeploys it), then check it there
+#
+#   --app <name>           required: the certificate is issued to /CN=<name> and named "<name> <date>"
+#                          on the App Registration ("<name> local <machine> <date>" with --local)
+#   --project <id>         Upsun project, passed as -p to every upsun call (for a repository that is
+#                          not linked to its project)
+#   --environment <env>    Upsun environment the certificate is stored on (default: main)
+#   --console "<command>"  how to run the application's console on this machine, split on spaces
+#                          (default: symfony console)
+#   --before-merge         the environment does not have enabel:oidc:check-credential yet: skip the
+#                          check there, and print what to run once the deploy is done
+#   --dry-run              generate only, show what would be done
+#   --prune                remove from Entra the certificates of the environment no longer used
+#                          (those of developers' machines are left alone)
+#                          Only after the acceptance and the clean-up of the former sign-in: if it still
+#                          uses a certificate of the App Registration, --prune offers to delete it,
+#                          and that certificate is the revert path.
+#   --local                give this machine a certificate of its own, written to .env.local
+#                          (--local --dry-run shows what would be done)
+#   -h, --help             show this help
+#
+# Before anything is stored, the new certificate is checked from this machine: the console runs
+# enabel:oidc:check-credential with OIDC_CLIENT_CERTIFICATE, OIDC_PROVIDER_URI and OIDC_CLIENT_ID
+# in its environment, again and again while Entra propagates the key. Nothing is stored unless it
+# answers [OK].
+#
+# Environment: CERT_DAYS (validity in days, default 365), ENABEL_OIDC_CHECK_INTERVAL (seconds
+# between two checks, default 10), ENABEL_OIDC_CHECK_TIMEOUT (seconds before giving up, default 120).
+#
+# Requires: openssl, jq, az (logged in on the tenant), the console, and upsun (logged in) or, with
+# --local, symfony. The private key is written to a temporary directory removed on exit. It is also
+# passed as an argument to the upsun CLI, so it is briefly visible in the local process list: run
+# this on a machine you do not share. With --local it ends up in .env.local, which git ignores.
+
+set -euo pipefail
+
+DAYS="${CERT_DAYS:-365}"
+CHECK_INTERVAL="${ENABEL_OIDC_CHECK_INTERVAL:-10}"
+CHECK_TIMEOUT="${ENABEL_OIDC_CHECK_TIMEOUT:-120}"
+APP=''
+PROJECT=''
+ENVIRONMENT='main'
+CONSOLE='symfony console'
+BEFORE_MERGE=''
+# One variable holds the certificate and its key, at the environment level and not inheritable:
+# previews must never receive the production key.
+CERTIFICATE_VAR='env:OIDC_CLIENT_CERTIFICATE'
+ENTRA='https://login.microsoftonline.com/'
+MODE='rotate'
+# Where the certificate goes: the Upsun environment, or this machine (.env.local).
+TARGET='upsun'
+ENV_FILE='.env.local'
+
+# The comment at the top of this file, from its third line to the first line that is not a comment.
+usage() { awk 'NR > 2 && !/^#/ {exit} NR > 2 {sub(/^# ?/, ""); print}' "$0"; }
+usage_error() {
+    if [ -n "${1:-}" ]; then
+        printf '\033[31mError:\033[0m %s\n\n' "$1" >&2
+    fi
+    usage >&2
+    exit 64
+}
+
+while [ "$#" -gt 0 ]; do
+    option="$1"
+    value=''
+    case "$option" in
+        --app=* | --project=* | --environment=* | --console=*)
+            value="${option#*=}"
+            option="${option%%=*}"
+            ;;
+        --app | --project | --environment | --console)
+            if [ "$#" -lt 2 ]; then
+                usage_error "$option needs a value."
+            fi
+            value="$2"
+            shift
+            ;;
+    esac
+    case "$option" in
+        --app) APP="$value" ;;
+        --project) PROJECT="$value" ;;
+        --environment) ENVIRONMENT="$value" ;;
+        --console) CONSOLE="$value" ;;
+        --dry-run | --prune)
+            if [ "$MODE" != 'rotate' ]; then
+                usage_error '--dry-run and --prune cannot be combined.'
+            fi
+            MODE="${option#--}"
+            ;;
+        --local) TARGET='local' ;;
+        --before-merge) BEFORE_MERGE='yes' ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *) usage_error "Unknown option: $option" ;;
+    esac
+    shift
+done
+
+if [ -z "$APP" ]; then
+    usage_error '--app <name> is required.'
+fi
+case "$APP" in
+    *[!A-Za-z0-9._-]*) usage_error "--app takes letters, digits, '.', '_' and '-' only ($APP)." ;;
+esac
+if [ -z "$ENVIRONMENT" ]; then
+    usage_error '--environment needs a value.'
+fi
+# A machine has one certificate, which the next run replaces in .env.local: nothing to prune from here.
+if [ "$TARGET" = 'local' ] && [ "$MODE" = 'prune' ]; then
+    usage_error '--local and --prune cannot be combined.'
+fi
+# --before-merge only concerns the check on the Upsun environment, which --prune needs and --local has not.
+if [ -n "$BEFORE_MERGE" ] && [ "$TARGET" = 'local' ]; then
+    usage_error '--before-merge concerns an Upsun environment, not --local.'
+fi
+if [ -n "$BEFORE_MERGE" ] && [ "$MODE" = 'prune' ]; then
+    usage_error '--prune needs the check on the environment: it cannot run --before-merge.'
+fi
+for number in "$DAYS" "$CHECK_INTERVAL" "$CHECK_TIMEOUT"; do
+    case "$number" in
+        '' | *[!0-9]*) usage_error "CERT_DAYS, ENABEL_OIDC_CHECK_INTERVAL and ENABEL_OIDC_CHECK_TIMEOUT take a number of days or seconds ($number)." ;;
+    esac
+done
+read -r -a console <<<"$CONSOLE"
+if [ "${#console[@]}" -eq 0 ]; then
+    usage_error '--console needs a command.'
+fi
+
+# Certificates of developers' machines carry this prefix: --prune never removes them.
+LOCAL_PREFIX="$APP local "
+# Every upsun call names the environment, and the project when the repository is not linked to it.
+upsun_target=(-e "$ENVIRONMENT")
+if [ -n "$PROJECT" ]; then
+    upsun_target=(-p "$PROJECT" -e "$ENVIRONMENT")
+fi
+self="vendor/bin/enabel-oidc-certificate --app $APP"
+if [ -n "$PROJECT" ]; then
+    self="$self --project $PROJECT"
+fi
+if [ "$ENVIRONMENT" != 'main' ]; then
+    self="$self --environment $ENVIRONMENT"
+fi
+
+info() { printf '\033[32m==>\033[0m %s\n' "$*" >&2; }
+fail() {
+    printf '\033[31mError:\033[0m %s\n' "$*" >&2
+    exit 1
+}
+
+# Both the upsun CLI and the local environment are read from the application's root directory.
+if [ ! -f composer.json ]; then
+    fail "Run this from the application's root directory (no composer.json in $PWD)."
+fi
+
+if [ "$TARGET" = 'local' ]; then tools=(openssl jq az symfony); else tools=(openssl jq az upsun); fi
+tools+=("${console[0]}")
+for tool in "${tools[@]}"; do
+    if ! command -v "$tool" >/dev/null; then
+        fail "$tool is required."
+    fi
+done
+
+# The application itself tells which certificate it runs with (SHA-1, as Entra lists it).
+# Fails when SSH does not work or no certificate is configured, so that it is not mistaken for a mismatch.
+runtime_thumbprint() {
+    local value
+    value="$(upsun ssh "${upsun_target[@]}" 'php bin/console enabel:oidc:check-credential --thumbprint' 2>/dev/null)" || return 1
+    value="$(printf '%s' "$value" | tr -d '[:space:]')"
+    if [ -z "$value" ]; then
+        return 1
+    fi
+    printf '%s' "$value"
+}
+# Asks Entra for a token from the environment itself: proves that what runs there is accepted.
+runtime_check() { upsun ssh "${upsun_target[@]}" 'php bin/console enabel:oidc:check-credential' >&2; }
+remote_check_command="upsun ssh ${upsun_target[*]} 'php bin/console enabel:oidc:check-credential'"
+cannot_read_runtime="Cannot read the thumbprint $ENVIRONMENT runs with (upsun ssh ${upsun_target[*]} failed, or no certificate is configured there)."
+
+# The client and the tenant are read where the certificate will be used: the Upsun environment,
+# or the environment this machine runs the application with (.env, .env.local).
+if [ "$TARGET" = 'local' ]; then
+    SOURCE="in the local environment ($ENV_FILE)"
+    HINT="set in $ENV_FILE? dependencies installed (composer install)?"
+    # Read the way the application does, references between variables included.
+    read_var_php="$(
+        cat <<'PHP'
+require 'vendor/autoload.php';
+(new Symfony\Component\Dotenv\Dotenv())->bootEnv('.env');
+echo $_SERVER[$argv[1]] ?? '';
+PHP
+    )"
+    read_var() { symfony php -r "$read_var_php" "$1" 2>/dev/null; }
+    if [ ! -f "$ENV_FILE" ]; then
+        fail "$ENV_FILE does not exist: set OIDC_ENABLED, OIDC_PROVIDER_URI and OIDC_CLIENT_ID there first (see the bundle's docs/index.md)."
+    fi
+    # Checked before Entra is touched: the line is replaced as a whole, which is only safe when every
+    # definition of the variable is a plain value on one line (no value spread over several lines).
+    if grep '^OIDC_CLIENT_CERTIFICATE=' "$ENV_FILE" | grep -qvE "^OIDC_CLIENT_CERTIFICATE=(\"[^\"]*\"|'[^']*'|[^\"']*)\$"; then
+        fail "OIDC_CLIENT_CERTIFICATE in $ENV_FILE is not a plain value on one line (several lines, or something after the value): remove it by hand, then run this again."
+    fi
+else
+    SOURCE="on $ENVIRONMENT from Upsun"
+    HINT='logged in? set at the environment level?'
+    read_var() { upsun variable:get "env:$1" --level environment "${upsun_target[@]}" --property value 2>/dev/null; }
+fi
+
+if ! APP_ID="$(read_var OIDC_CLIENT_ID)" || [ -z "$APP_ID" ]; then
+    fail "Cannot read OIDC_CLIENT_ID $SOURCE ($HINT)."
+fi
+if ! PROVIDER_URI="$(read_var OIDC_PROVIDER_URI)" || [ -z "$PROVIDER_URI" ]; then
+    fail "Cannot read OIDC_PROVIDER_URI $SOURCE."
+fi
+case "$PROVIDER_URI" in
+    "$ENTRA"*) ;;
+    *) fail "OIDC_PROVIDER_URI $SOURCE is not an Entra tenant ($PROVIDER_URI): a certificate only makes sense against Entra." ;;
+esac
+TENANT_ID="${PROVIDER_URI#"$ENTRA"}"
+TENANT_ID="${TENANT_ID%%/*}"
+if [ -z "$TENANT_ID" ]; then
+    fail "Cannot read the tenant from OIDC_PROVIDER_URI ($PROVIDER_URI)."
+fi
+
+if ! az_tenant="$(az account show --only-show-errors --query tenantId -o tsv 2>/dev/null)"; then
+    fail "Not logged in to Azure: az login --tenant $TENANT_ID"
+fi
+normalize_id() { printf '%s' "$1" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]'; }
+if [ "$(normalize_id "$az_tenant")" != "$(normalize_id "$TENANT_ID")" ]; then
+    fail "az is logged in to tenant $az_tenant, expected $TENANT_ID: az login --tenant $TENANT_ID"
+fi
+
+list_certificates() {
+    az ad app show --id "$APP_ID" --only-show-errors \
+        --query 'keyCredentials[].{keyId:keyId, thumbprint:customKeyIdentifier, end:endDateTime, name:displayName}' -o json
+}
+
+if [ "$MODE" = 'prune' ]; then
+    current="$(runtime_thumbprint)" || fail "$cannot_read_runtime Nothing removed."
+    runtime_check || fail "Entra does not accept the credential $ENVIRONMENT runs with. Nothing removed."
+    certificates="$(list_certificates)" || fail "Cannot read App Registration $APP_ID."
+    if ! jq -e --arg t "$current" 'any(.[]; .thumbprint == $t)' <<<"$certificates" >/dev/null; then
+        fail "The certificate in use ($current) is not on the App Registration. Nothing removed."
+    fi
+    # The names tell this application's certificates from those of developers' machines: with a
+    # wrong --app (its case included), every local certificate would look like a production one.
+    current_name="$(jq -r --arg t "$current" 'first(.[] | select(.thumbprint == $t) | .name // "")' <<<"$certificates")"
+    case "$current_name" in
+        "$APP "*) ;;
+        *) fail "The certificate in use ($current) is named \"$current_name\", not \"$APP <date>\": is --app $APP the name the certificates were created with (case included)? Developers' machines are told apart by the prefix \"$LOCAL_PREFIX\". Nothing removed." ;;
+    esac
+
+    # A developer's machine has a certificate of its own on the same App Registration: not ours to remove.
+    kept="$(jq -r --arg p "$LOCAL_PREFIX" '.[] | select((.name // "") | startswith($p)) | "\(.thumbprint) \(.name) (expires \(.end))"' <<<"$certificates")"
+    if [ -n "$kept" ]; then
+        info "Certificates of developers' machines, left alone:"
+        while read -r line; do printf '      %s\n' "$line" >&2; done <<<"$kept"
+    fi
+    stale="$(jq -r --arg t "$current" --arg p "$LOCAL_PREFIX" \
+        '.[] | select(.thumbprint != $t and ((.name // "") | startswith($p) | not)) | "\(.keyId) \(.thumbprint) \(.end) \(.name // "")"' <<<"$certificates")"
+    if [ -z "$stale" ]; then
+        info "Nothing to prune: $current is the only production certificate."
+        exit 0
+    fi
+
+    info "Certificate $ENVIRONMENT runs with: $current"
+    info 'Certificates that will be removed from the App Registration:'
+    while read -r _ thumbprint end name; do
+        printf '      %s "%s" (expires %s)\n' "$thumbprint" "$name" "$end" >&2
+    done <<<"$stale"
+    read -r -p 'Check that a login works with the current certificate first. Remove them? [y/N] ' answer || answer=''
+    if [ "$answer" != 'y' ] && [ "$answer" != 'Y' ]; then
+        fail 'Nothing removed.'
+    fi
+
+    while read -r key_id thumbprint end name; do
+        info "Removing $thumbprint \"$name\" (expires $end)"
+        az ad app credential delete --id "$APP_ID" --key-id "$key_id" --cert --only-show-errors
+    done <<<"$stale"
+    info "Done. Certificate in use: $current"
+    exit 0
+fi
+
+workdir="$(mktemp -d)"
+chmod 700 "$workdir"
+trap 'rm -rf "$workdir"' EXIT
+
+info "Generating a $DAYS-day certificate"
+openssl req -x509 -newkey rsa:2048 -nodes -days "$DAYS" -subj "/CN=$APP" \
+    -keyout "$workdir/key.pem" -out "$workdir/cert.pem" 2>/dev/null
+thumbprint="$(openssl x509 -in "$workdir/cert.pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')"
+expires="$(openssl x509 -in "$workdir/cert.pem" -noout -enddate | cut -d= -f2)"
+info "Thumbprint $thumbprint, expires $expires"
+
+if [ "$TARGET" = 'local' ]; then
+    display_name="${LOCAL_PREFIX}$(uname -n | cut -d. -f1) $(date +%F)"
+    destination="write it to $ENV_FILE as OIDC_CLIENT_CERTIFICATE"
+else
+    display_name="$APP $(date +%F)"
+    destination="set $CERTIFICATE_VAR on $ENVIRONMENT, which redeploys it"
+fi
+
+if [ "$MODE" = 'dry-run' ]; then
+    info "Dry run. Would add the certificate to App Registration $APP_ID as \"$display_name\" (existing ones are kept),"
+    info "check it against Entra with ${console[*]} enabel:oidc:check-credential, then $destination."
+    exit 0
+fi
+
+info "Adding the certificate to App Registration $APP_ID as \"$display_name\" (existing ones are kept)"
+az ad app credential reset --id "$APP_ID" --cert "@$workdir/cert.pem" --append \
+    --display-name "$display_name" --only-show-errors >/dev/null
+
+# Proves Entra accepts the new key before anything is switched to it, with the application's own
+# code: its console, given the new certificate (read from the temporary directory, never printed)
+# and the client it belongs to. Its output names the thumbprint and the error codes, never the key.
+check_new_certificate() {
+    local certificate
+    certificate="$(cat "$workdir/cert.pem" "$workdir/key.pem")"
+    OIDC_CLIENT_CERTIFICATE="$certificate" OIDC_PROVIDER_URI="$PROVIDER_URI" OIDC_CLIENT_ID="$APP_ID" \
+        "${console[@]}" enabel:oidc:check-credential 2>&1
+}
+# Colours, if the console prints any, would come between a label and its value.
+strip_colours() { sed "s/$(printf '\033')\[[0-9;]*m//g"; }
+
+info "Waiting for Entra to accept the new certificate (${console[*]} enabel:oidc:check-credential, up to ${CHECK_TIMEOUT}s)"
+accepted=''
+answer=''
+deadline=$((SECONDS + CHECK_TIMEOUT))
+while :; do
+    # Accepted: the console exits 0, answers [OK], and names the new certificate in its answer. A
+    # console that does not see the variables (a container they are not passed into) checks some
+    # other credential: its [OK] says nothing about this certificate, and waiting will not change it.
+    if answer="$(check_new_certificate | strip_colours)" && grep -qF '[OK]' <<<"$answer"; then
+        if grep -qE "Certificate thumbprint[[:space:]]+$thumbprint([[:space:]]|\$)" <<<"$answer"; then
+            accepted='yes'
+            break
+        fi
+        printf '%s\n' "$answer" | sed 's/^/      /' >&2
+        fail "${console[*]} answered [OK] without using the new certificate $thumbprint (answer above): it did not receive OIDC_CLIENT_CERTIFICATE, OIDC_PROVIDER_URI and OIDC_CLIENT_ID.
+In a container, pass them in (docker compose exec -e OIDC_CLIENT_CERTIFICATE -e OIDC_PROVIDER_URI -e OIDC_CLIENT_ID …).
+Nothing else was touched. The certificate $thumbprint stays on the App Registration: remove it in the Entra portal, or with --prune if it is a production one."
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+        break
+    fi
+    sleep "$CHECK_INTERVAL"
+done
+if [ -z "$accepted" ]; then
+    printf '%s\n' "$answer" | sed 's/^/      /' >&2
+    fail "Entra still rejects the new certificate (last answer above).
+Nothing else was touched. The certificate $thumbprint stays on the App Registration: remove it in the Entra portal, or with --prune if it is a production one."
+fi
+
+# The certificate then its key, on one line with literal \n: the format OIDC_CLIENT_CERTIFICATE accepts.
+bundle="$(awk 'NF {printf "%s\\n", $0}' "$workdir/cert.pem" "$workdir/key.pem")"
+
+if [ "$TARGET" = 'local' ]; then
+    # In double quotes, where Dotenv turns \n into line breaks. The new content is prepared in the
+    # temporary directory, never in the repository, then written into the file itself, so that a
+    # symbolic link stays one. The file becomes readable by its owner only: it now holds a private key.
+    previous="$("${console[@]}" enabel:oidc:check-credential --thumbprint 2>/dev/null | tr -d '[:space:]')" || previous=''
+    info "Writing OIDC_CLIENT_CERTIFICATE to $ENV_FILE"
+    grep -v '^OIDC_CLIENT_CERTIFICATE=' "$ENV_FILE" >"$workdir/env" || true
+    printf 'OIDC_CLIENT_CERTIFICATE="%s"\n' "$bundle" >>"$workdir/env"
+    chmod 600 "$ENV_FILE"
+    # Writing into the file is not atomic: its previous content is kept until the write has succeeded.
+    cp "$ENV_FILE" "$workdir/env.before"
+    if ! cat "$workdir/env" >"$ENV_FILE"; then
+        if cat "$workdir/env.before" >"$ENV_FILE"; then
+            outcome='its previous content was put back'
+        else
+            rm -f "$workdir/env" "$workdir/cert.pem" "$workdir/key.pem"
+            trap - EXIT
+            outcome="it is damaged, and its previous content is in $workdir/env.before"
+        fi
+        fail "Could not write $ENV_FILE: $outcome.
+The certificate $thumbprint stays on the App Registration: remove it in the Entra portal."
+    fi
+
+    running="$("${console[@]}" enabel:oidc:check-credential --thumbprint 2>/dev/null | tr -d '[:space:]')" || running=''
+    if [ "$running" != "$thumbprint" ]; then
+        fail "The application does not run with $thumbprint (it reports '$running'): check OIDC_CLIENT_CERTIFICATE in $ENV_FILE and the files that override it."
+    fi
+    if ! "${console[@]}" enabel:oidc:check-credential >&2; then
+        fail "The application runs with $thumbprint, but Entra refuses what it sends: sign-ins fail on this machine."
+    fi
+
+    info "Done. This machine signs in with certificate $thumbprint (\"$display_name\"), which expires $expires."
+    info "Run this again before that date. OIDC_CLIENT_SECRET, if $ENV_FILE still has one, is no longer sent."
+    if [ -n "$previous" ]; then
+        info "The certificate this machine used until now, $previous, is still on the App Registration:"
+        info 'remove it in the Entra portal (Certificates & secrets) if it was its own.'
+    fi
+    exit 0
+fi
+
+# --value=... and not --value ...: the PEM starts with dashes and would be parsed as a flag.
+# An environment-level variable redeploys the environment when it changes: --wait returns once
+# it runs with the new value. Until then the environment keeps the previous certificate.
+info "Setting $CERTIFICATE_VAR on $ENVIRONMENT (this redeploys it)"
+if upsun variable:get "$CERTIFICATE_VAR" --level environment "${upsun_target[@]}" >/dev/null 2>&1; then
+    upsun variable:update "$CERTIFICATE_VAR" --level environment "${upsun_target[@]}" --value="$bundle" \
+        --inheritable false --sensitive true --visible-build false --yes --wait
+else
+    upsun variable:create --name "$CERTIFICATE_VAR" --level environment "${upsun_target[@]}" --value="$bundle" \
+        --inheritable false --sensitive true --visible-build false --yes --wait
+fi || fail "Could not set $CERTIFICATE_VAR on $ENVIRONMENT, or its redeploy failed.
+Check which certificate it runs with before anything else:
+  upsun activity:list ${upsun_target[*]}
+  $remote_check_command
+The new certificate $thumbprint stays on the App Registration. Do NOT run --prune until $ENVIRONMENT answers [OK]."
+
+# The environment does not have the command yet (the pull request that brings it is not merged):
+# Entra accepted the certificate from this machine, the check there waits for the deploy.
+if [ -n "$BEFORE_MERGE" ]; then
+    info "Certificate $thumbprint stored on $ENVIRONMENT, which expires $expires. Entra accepted it from this machine."
+    info "$ENVIRONMENT cannot check it yet: run this after the deploy of the pull request, it must print $thumbprint then [OK]:"
+    printf "      upsun ssh %s 'php bin/console enabel:oidc:check-credential --thumbprint'\n" "${upsun_target[*]}" >&2
+    printf '      %s\n' "$remote_check_command" >&2
+    info "Put the expiry date in the calendar. Do NOT run --prune before $ENVIRONMENT answers [OK]."
+    exit 0
+fi
+
+running="$(runtime_thumbprint)" || fail "$ENVIRONMENT was redeployed. $cannot_read_runtime
+Check a login before running --prune."
+if [ "$running" != "$thumbprint" ]; then
+    fail "$ENVIRONMENT was redeployed but runs with $running, not $thumbprint. Do NOT run --prune."
+fi
+if ! runtime_check; then
+    fail "$ENVIRONMENT runs with $thumbprint, but Entra refuses what the application sends: OIDC sign-ins fail.
+Do NOT run --prune. The previous key is gone from Upsun: run the rotation again."
+fi
+
+info "Rotation done. $ENVIRONMENT runs with certificate $thumbprint, which expires $expires."
+info "Put that date in the calendar. Next: check a login, then remove the previous certificate with: $self --prune"
