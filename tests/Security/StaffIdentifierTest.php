@@ -33,6 +33,11 @@ final class StaffIdentifierTest extends TestCase
         yield 'space' => ['a b@enabel.be'];
         yield 'zero width space' => ["a\u{200B}b@enabel.be"];
         yield 'no-break space' => ["a\u{00A0}@enabel.be"];
+        yield 'domain with a longer name' => ['x@notenabel.be'];
+        yield 'subdomain' => ['x@sub.enabel.be'];
+        yield 'trailing dot' => ['x@enabel.be.'];
+        yield 'cyrillic palochka' => ["x@enabe\u{04CF}.be"];
+        yield 'trailing newline' => ["x@enabel.be\n"];
     }
 
     #[DataProvider('refused')]

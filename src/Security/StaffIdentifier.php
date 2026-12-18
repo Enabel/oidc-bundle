@@ -50,6 +50,9 @@ final readonly class StaffIdentifier
      * Case is expected to vary, as is the composition of an accent (one
      * character, or a letter followed by a combining accent). Anything else the
      * database would still call equal is another address.
+     *
+     * Callers must pass valid UTF-8: invalid bytes are not rejected here
+     * (assertStaff() rejects them through its plain-address regex).
      */
     public static function isSameAddress(string $stored, string $given): bool
     {
