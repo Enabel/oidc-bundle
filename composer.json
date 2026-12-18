@@ -78,5 +78,8 @@
         ],
         "tools:upgrade:php-cs-fixer": "composer upgrade -W -d tools/php-cs-fixer",
         "tools:upgrade:phpstan": "composer upgrade -W -d tools/phpstan"
+    },
+    "suggest": {
+        "doctrine/doctrine-bundle": "Provides the \"doctrine\" service that SyncProfilePictureListener needs to save the profile picture of the user"
     }
 }
