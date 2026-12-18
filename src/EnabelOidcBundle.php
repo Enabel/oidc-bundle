@@ -44,7 +44,7 @@ final class EnabelOidcBundle extends AbstractBundle
                     ->defaultValue('flash')
                 ->end()
                 ->scalarNode('staff_domain')
-                    ->info('E-mail domain of the staff; an empty string disables the domain check.')
+                    ->info('E-mail domain of the staff; an empty string refuses every OIDC sign-in (no domain is staff).')
                     ->isRequired()
                 ->end()
             ->end();

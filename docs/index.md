@@ -43,7 +43,7 @@ enabel_oidc:
 | Key | Default | Meaning |
 |---|---|---|
 | `login_route` | required | Route of the local login form: where a refused sign-in goes back to, and where the entry point leads while OIDC is off. |
-| `staff_domain` | required | E-mail domain of the staff. An empty string disables the domain check. |
+| `staff_domain` | required | E-mail domain of the staff. An empty string refuses every OIDC sign-in: no domain is staff, it does not lift the restriction. |
 | `firewall` | `main` | Name of the firewall holding `oidc_login`. The start route, the entry point and the guard of a failed start follow it. |
 | `failure_display` | `flash` | How a refused sign-in is shown: `flash` or `session`, see [failure display](#failure-display). |
 | `enabled` | `%env(bool:default::OIDC_ENABLED)%` | Whether the staff sign-in goes through OIDC. While false, `/auth/oidc/*` answers 404 and the entry point leads to the login form. |
@@ -110,11 +110,17 @@ security:
 
     access_control:
         - { path: ^/auth/oidc/, roles: PUBLIC_ACCESS }
+```
 
+The block needs nothing else: the bundle defines the parameter `enabel_oidc.default_claim`
+(`preferred_username`), the claim used when `OIDC_USER_IDENTIFIER_CLAIM` is empty. Entra v2.0 ID
+tokens carry the sign-in address in `preferred_username`, not always in `email`. To use another
+default, redefine the parameter in the application (the application's value wins; the test kernel
+sets `email`):
+
+```yaml
 parameters:
-    # Used when OIDC_USER_IDENTIFIER_CLAIM is empty. Production sets the variable to
-    # preferred_username: Entra v2.0 ID tokens carry the sign-in address there, not always in email.
-    enabel_oidc.default_claim: preferred_username
+    enabel_oidc.default_claim: email
 ```
 
 The four service ids are `Enabel\OidcBundle\Security\OidcClientAuthentication` (certificate or
@@ -131,13 +137,20 @@ A firewall that is not called `main` (an admin firewall): set the `firewall` key
   ```php
   public function __construct(private StaffIdentifier $staffIdentifier, ...) {}
 
-  public function loadUserByIdentifier(string $identifier): UserInterface
+  public function loadUserByIdentifier(string $identifier, array $attributes = []): UserInterface
   {
       $user = $this->users->findOneBy(['email' => $identifier]);
-      $this->staffIdentifier->assertStaff($identifier, $user?->getEmail());
+      // Claims are only present on the OIDC path: the local form's accounts are not staff.
+      if ([] !== $attributes) {
+          $this->staffIdentifier->assertStaff($identifier, $user?->getEmail());
+      }
       // ...
   }
   ```
+
+  The provider implements `AttributesBasedUserProviderInterface`. An application that identifies
+  its users by another claim (OpenEnabel, with `oid`) still checks the sign-in address: it passes
+  the e-mail claim from `$attributes` to `assertStaff()`, not the identifier.
 
   `assertStaff($identifier, $storedAddress)` refuses an address that is not a plain one on
   `staff_domain`, and an address that only looks like the stored one (case and accent composition
@@ -148,7 +161,7 @@ A firewall that is not called `main` (an admin firewall): set the `firewall` key
 - **The login page**, with its link to `/auth/oidc/start` while `oidc_enabled`.
 - **The texts**, see [translation](#translation).
 - **The profile picture**: a user implementing `Enabel\OidcBundle\User\ProfilePictureAwareInterface`
-  (`setProfilePicture(string $bytes)`) receives the photo read on Microsoft Graph at sign-in,
+  (`setProfilePicture(string $bytes)`, with any return type: a fluent `: static` setter is fine) receives the photo read on Microsoft Graph at sign-in,
   and the listener flushes through the `doctrine` service when it exists (without it, nothing is
   flushed). A sign-in never fails because of the
   photo. The provider's access and refresh tokens are removed from the security token (so from the
@@ -196,10 +209,17 @@ when@prod:
                 formatter: monolog.formatter.json
 ```
 
-Logged: codes, claim names, reasons written by the code. Never logged: a secret, a key, a token, a
-claim value or an `error_description`. Symfony logs the authentication exception on the `security`
-channel, and the provider's `error_description` is part of its message: the bundle redacts it from
-that channel.
+Logged: codes, claim names, reasons written by the code. The bundle never writes a secret, a key, a
+token or a claim value, and the provider's `error_description` reaches neither the `oidc` channel nor
+the authenticator-failure record that Symfony writes on the `security` channel (its message holds the
+description: the bundle redacts it there).
+
+That guarantee stops there. With the default `response_mode=query`, the callback URL carries the
+`error_description` in its query string, and two places outside the bundle record that URL: the
+`request` channel (Symfony's "Matched route" record, at info level, with the `request_uri`) and the
+web server's access log. An application that cares can lower or exclude the `request` channel in
+production (for example `level: warning` on its handler, or `channels: ['!request']`); the access
+log is the host's to configure.
 
 ## Credential check
 
