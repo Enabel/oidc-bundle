@@ -9,6 +9,7 @@
 
 declare(strict_types=1);
 
+use Enabel\OidcBundle\Command\CheckCredentialCommand;
 use Enabel\OidcBundle\EventListener\RefuseFailedOidcStartListener;
 use Enabel\OidcBundle\EventListener\RefuseOidcWhenDisabledListener;
 use Enabel\OidcBundle\EventListener\SyncProfilePictureListener;
@@ -36,6 +37,16 @@ return static function (ContainerConfigurator $container): void {
             env('OIDC_CLIENT_CERTIFICATE')->default('enabel_oidc.empty_string'),
             service('clock'),
         ]);
+
+    // Asks the provider for a token of its own: the rotation script relies on it.
+    $services->set(CheckCredentialCommand::class)
+        ->args([
+            service(OidcClientAuthentication::class),
+            service('enabel_oidc.http_client'),
+            env('OIDC_PROVIDER_URI')->default('enabel_oidc.empty_string'),
+            env('OIDC_CLIENT_ID')->default('enabel_oidc.empty_string'),
+        ])
+        ->tag('console.command');
 
     // The logger argument is the oidc channel logger: the tag makes Monolog
     // swap it for it.
