@@ -9,6 +9,7 @@
 
 declare(strict_types=1);
 
+use Enabel\OidcBundle\Log\RedactProviderErrorProcessor;
 use Enabel\OidcBundle\Security\OidcClientAuthentication;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 
@@ -28,4 +29,7 @@ return static function (ContainerConfigurator $container): void {
             env('OIDC_CLIENT_CERTIFICATE')->default('enabel_oidc.empty_string'),
             service('clock'),
         ]);
+
+    $services->set(RedactProviderErrorProcessor::class)
+        ->tag('monolog.processor', ['channel' => 'security']);
 };
